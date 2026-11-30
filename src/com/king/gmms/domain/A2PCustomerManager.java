@@ -3203,9 +3203,13 @@ public class A2PCustomerManager implements LifecycleListener {
 		}
 		Map<String, A2PCustomerConfig> blocks;
 		try {
+			// null when the file is missing or cannot be read (parse does not throw then)
 			blocks = A2PCustomerConfig.parse(new File(path));
 		} catch (Exception e) {
-			log.error("{} not loaded, the vendor template rules in use are kept: {}", path, e.toString());
+			blocks = null;
+		}
+		if (blocks == null) {
+			log.warn("{} not loaded, the vendor template rules in use are kept ({} channel(s))", path, templateReplacementPrefix.size());
 			return 1;
 		}
 		ConfigFilePublisher.getInstance().publishBlocks("vendorTemplate", path, blocks, "ok", null, null);

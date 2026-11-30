@@ -44,9 +44,12 @@ public class StatisticCountIT extends CoreDrBizIT {
 		route("R967", 967, "A2PMainRouting: (Priority=30,PhonePrefix=86,Relay=V962)");
 		Path cfg = Paths.get(home + "Gmms/GmmsConfig.properties");
 		Files.write(cfg, (new String(Files.readAllBytes(cfg), "UTF-8") + "\nAsyncSqlWriterEnable=false\n").getBytes("UTF-8"));
+		// the test server has no vendorTemplateReplacement.cfg: the Core must start without it (2026-12-01 deploy)
+		Files.deleteIfExists(Paths.get(home + "conf/vendorTemplateReplacement.cfg"));
 		msmFactory = RecordingStore::new;
 		try {
 			start();
+			check(com.king.gmms.GmmsUtility.getInstance().getCustomerManager() != null, "ST-00 the Core starts without conf/vendorTemplateReplacement.cfg");
 			q = StreamQueueManager.getInstance();
 			ResultStreamConsumer.getInstance().start();
 			InboundDRStreamConsumer.getInstance().start();
