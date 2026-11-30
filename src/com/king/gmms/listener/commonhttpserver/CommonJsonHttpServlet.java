@@ -241,36 +241,18 @@ public class CommonJsonHttpServlet extends AbstractHttpServer {
 						}
 						
 						//charge the msg
-						if (sInfo.isSmsOptionChargeByGateWay()) {
-						     int count1 = GmmsUtility.calculateContentSize(gmmsMessage.getTextContent(), gmmsMessage.getContentType());
-						     long stock = redis.stock("stock:"+sInfo.getSSID(), count1);
-						     if (stock<0) {
-						    	 if(log.isInfoEnabled()){
-   		                        	log.info(msg, "Request PDU is blocked by billing, and msg is {}", msg);
-   		                		}
-						    	 msg.setStatus(GmmsStatus.INSUFFICIENT_BALANCE_CODE);
-								 this.response(msg, request, response);
-								 return;
-							 }
-					    }
+						// SMSOptionChargeByGateWay / SMSOptionChargeCountryByGateWay: the account's and the country's stock taken together, by the parts of the text
+						if (!com.king.gmms.domain.GatewayCharge.charge(sInfo, gmmsMessage.getRecipientAddress(),
+								GmmsUtility.calculateContentSize(gmmsMessage.getTextContent(), gmmsMessage.getContentType()))) {
+							if (log.isInfoEnabled()) {
+								log.info(msg, "Request PDU is blocked by billing, and msg is {}", msg);
+							}
+							msg.setStatus(GmmsStatus.INSUFFICIENT_BALANCE_CODE);
+							this.response(msg, request, response);
+							return;
+						}
 						
-						if(sInfo.isSmsOptionChargeCountryByGateWay()){
-                            try {
-                            	String cc = PhoneUtils.getRegionCodeByPhone(gmmsMessage.getRecipientAddress());
-                            	Long stock = gmmsUtility.getRedisClient().stock("stock:"+sInfo.getSSID()+":"+cc, 1);
-          					     if (stock!=null && stock<0) {
-          					    	 if(log.isInfoEnabled()){
-          		                        	log.info(msg, "Request PDU is blocked by billing, and msg is {}", msg);
-          		                		}					    	 					    	
-          					    	 msg.setStatus(GmmsStatus.INSUFFICIENT_BALANCE_CODE);
-    								 this.response(msg, request, response);
-    								 return;
-          						 }
-							} catch (Exception e) {
-								log.warn(msg,"Fail to send response");
-								return;
-							}       					     
-                       	  }                        
+                        
 						
 						gmmsMessage.setMessageType(GmmsMessage.MSG_TYPE_SUBMIT);
 						gmmsMessage.setInTransID(Long.toString(System.currentTimeMillis()));				

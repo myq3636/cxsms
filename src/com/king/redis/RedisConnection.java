@@ -51,6 +51,20 @@ public class RedisConnection {
 	 * 执行扣库存的脚本
 	 */
 	public static final String STOCK_LUA;
+	/**
+	 * Several stocks taken together (SMSOptionChargeByGateWay and SMSOptionChargeCountryByGateWay of one customer): every
+	 * key must exist and hold num, else nothing is taken. -3: a key not initialised, -2: not enough, else what the first key holds after.
+	 */
+	public static final String STOCK_ALL_LUA = "for i = 1, #KEYS do"
+			+ "    if (redis.call('exists', KEYS[i]) == 0) then return -3; end;"
+			+ "    if (tonumber(redis.call('get', KEYS[i])) < tonumber(ARGV[1])) then return -2; end;"
+			+ "end;"
+			+ "local left = 0;"
+			+ "for i = 1, #KEYS do"
+			+ "    local v = redis.call('incrby', KEYS[i], 0 - tonumber(ARGV[1]));"
+			+ "    if (i == 1) then left = v; end;"
+			+ "end;"
+			+ "return left;";
 
 	static {
 		/**
@@ -870,6 +884,16 @@ public class RedisConnection {
 	 * @param num
 	 * @return
 	 */
+	/** STOCK_ALL_LUA; null when Redis does not answer */
+	public Long stockAll(List<String> keys, int num) {
+		try (Jedis jedis = pool.getResource()) {
+			return (Long) evalCached(jedis, STOCK_ALL_LUA, keys, java.util.Collections.singletonList(Integer.toString(num)));
+		} catch (Exception e) {
+			logger.error("stockAll failed. keys={}", keys, e);
+			return null;
+		}
+	}
+
 	public Long stock(String key, int num) {
 		try (Jedis jedis = pool.getResource()) {
 			// 脚本里的KEYS参数

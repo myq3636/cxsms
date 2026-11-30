@@ -68,6 +68,7 @@ IncomingConnection: (ConnName=F70_c1,userName=f70,password=pw70,URL=127.0.0.1,Se
 | F71 | `SMSOptionIncomingThrottlingNum: 5` | T-01 |
 | F72 | `SMSOptionChargeByGateWay: true` | T-03 |
 | F73 | `SMSOptionChargeCountryByGateWay: true` | T-04 |
+| F92 | `SMSOptionChargeByGateWay: true`、`SMSOptionChargeCountryByGateWay: true` | T-04c～e、g |
 | F74 | `SessionNumber=2` | B-11 |
 | F75 | `URL=10.0.0.1` | B-06 |
 | F90 | 两个连接，`URL=10.0.0.1`、`10.0.0.2` | B-06b |
@@ -186,6 +187,11 @@ ServerTlsIT 的 GmmsConfig 追加 `Ssl.KeyStorePath`、`Ssl.TrustStorePath`（�
 | T-03b | 没有库存 key | 0x59 |
 | T-04a | `SMSOptionChargeCountryByGateWay`（F73），`stock:73:CN` = 1 | 第一条接受，第二条 0x59 |
 | T-04b | 计费客户发了无效号码 | 也有回应（0x59） |
+| T-04c | 两个都开（F92），`stock:92` = 5，`stock:92:CN` = 0 | 0x59；`stock:92` 仍是 5（不扣） |
+| T-04d | 两个都够 | 接受；两个各扣 1 |
+| T-04e | 发往 852，没有 `stock:92:HK` | 0x59；`stock:92` 不扣 |
+| T-04f | 只按国家（F73），库存值读不出来（同 Redis 出错） | 0x59（之前放行） |
+| T-04g | 直接调 `GatewayCharge.charge` 按 3 段扣（HTTP 接入的扣法） | 两个库存都扣 3 |
 | T-05a/b | Redis 不回应 | 照样回应（0x08）；Redis 恢复后同一个连接接受 |
 | T-06 | `SmppServerInboundPerSsidQueueSize=20`，一下子 2000 条 | 2000 条都有回应：284 接受，1716 队列满 |
 | T-07 | `SmppServerInboundQueueFullCommandStatus=20`（0x14） | 队列满时回 0x14（1700 条） |

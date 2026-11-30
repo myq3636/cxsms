@@ -106,6 +106,7 @@ public class ServerFuncIT extends ItSupport {
 		x.append(cust("F75", 75, "f75", "", "").replace("URL=127.0.0.1", "URL=10.0.0.1"));
 		x.append("\n[F90]\nCCBSSID: 90\nA2PPlayerType: operator\nProtocol: SMPP\nConnectionType: MC\nWindowSize: 20\nIncomingConnection: (ConnName=F90_c1,userName=f90,password=pw90,URL=10.0.0.1,SessionNumber=20,MinReceiverNumber=1,MaxReceiverNumber=5,BindMode=TRX,Version=V34);(ConnName=F90_c2,userName=f90,password=pw90,URL=10.0.0.2,SessionNumber=20,MinReceiverNumber=1,MaxReceiverNumber=5,BindMode=TRX,Version=V34)\n");
 		x.append("\n[F91]\nCCBSSID: 91\nA2PPlayerType: operator\nProtocol: SMPP\nConnectionType: MC\nWindowSize: 20\nIncomingConnection: (ConnName=F91_c1,userName=f91,password=pw91,URL=127.0.0.1,SessionNumber=20,MinReceiverNumber=1,MaxReceiverNumber=5,BindMode=TRX,Version=V34);(ConnName=F91_c2,userName=f91,password=pw91,URL=10.0.0.2,SessionNumber=20,MinReceiverNumber=1,MaxReceiverNumber=5,BindMode=TRX,Version=V34)\n");
+		x.append(cust("F92", 92, "f92", "SMSOptionChargeByGateWay: true\nSMSOptionChargeCountryByGateWay: true\n", ""));
 		x.append(cust("F76", 76, "f76", "", "").replace("Version=V34", "Version=V33"));
 		x.append(cust("F77", 77, "f77", "", "").replace("BindMode=TRX", "BindMode=R"));
 		x.append(cust("F78", 78, "f78", "", "").replace("BindMode=TRX", "BindMode=T"));
@@ -268,7 +269,25 @@ public class ServerFuncIT extends ItSupport {
 			check(st[0] == 0 && st[1] == 0 && st[2] == 0x59, "T-03a SMSOptionChargeByGateWay, stock 2: " + Arrays.toString(st) + " stock=" + jedis.get("stock:72"));
 			jedis.del("stock:72"); Pdu p = r.submit(sub("nostock")); check(p != null && p.status == 0x59, "T-03b no stock key: refused " + p); }
 		try (R r = new R()) { r.bind("f73", "pw73"); jedis.set("stock:73:CN", "1"); Pdu a = r.submit(sub("cn1")), b = r.submit(sub("cn2")); check(a.status == 0 && b.status == 0x59, "T-04a SMSOptionChargeCountryByGateWay, CN stock 1: " + a.status + "," + b.status);
-			Pdu bad = r.submit(sub("SENDER", "abc", 0, 1, 0, "x".getBytes(), null)); check(bad != null, "T-04b charged customer with an invalid recipient still gets an answer: " + bad); }
+			Pdu bad = r.submit(sub("SENDER", "abc", 0, 1, 0, "x".getBytes(), null)); check(bad != null, "T-04b charged customer with an invalid recipient still gets an answer: " + bad);
+			jedis.set("stock:73:CN", "abc"); Pdu un = r.submit(sub("unreadable"));
+			check(un != null && un.status == 0x59, "T-04f the country stock cannot be read (as with Redis not answering): refused, not let through: " + un); }
+		try (R r = new R()) { r.bind("f92", "pw92");
+			jedis.set("stock:92", "5"); jedis.set("stock:92:CN", "0"); Pdu p = r.submit(sub("both0"));
+			check(p != null && p.status == 0x59 && "5".equals(jedis.get("stock:92")),
+					"T-04c both options, CN stock 0: refused, the account's stock not taken: " + p + " account=" + jedis.get("stock:92"));
+			jedis.set("stock:92:CN", "2"); p = r.submit(sub("both2"));
+			check(p != null && p.status == 0 && "4".equals(jedis.get("stock:92")) && "1".equals(jedis.get("stock:92:CN")),
+					"T-04d both, enough: accepted, both taken: account=" + jedis.get("stock:92") + " CN=" + jedis.get("stock:92:CN"));
+			jedis.del("stock:92:HK"); p = r.submit(sub("SENDER", "85212345678", 0, 1, 0, "hk".getBytes(), null));
+			check(p != null && p.status == 0x59 && "4".equals(jedis.get("stock:92")),
+					"T-04e both, to 852 without a HK stock: refused, the account's stock not taken: " + p + " account=" + jedis.get("stock:92")); }
+		{
+			jedis.set("stock:92", "10"); jedis.set("stock:92:CN", "10");
+			boolean ok = com.king.gmms.domain.GatewayCharge.charge(com.king.gmms.GmmsUtility.getInstance().getCustomerManager().getCustomerBySSID(92), DST, 3);
+			check(ok && "7".equals(jedis.get("stock:92")) && "7".equals(jedis.get("stock:92:CN")),
+					"T-04g by the parts of a text (the HTTP servlets: 3 parts): both stocks take 3: account=" + jedis.get("stock:92") + " CN=" + jedis.get("stock:92:CN"));
+		}
 		try (R r = new R()) { r.bind("f70", "pw70"); int pre = 0; for (int i = 0; i < 3; i++) if (r.submit(sub("w")).status == 0) pre++;
 			new Thread(() -> { try (redis.clients.jedis.Jedis j = new redis.clients.jedis.Jedis("127.0.0.1", 16379)) { j.clientPause(6000); } }).start(); Thread.sleep(100);
 			r.send(4, 910, sub("during pause")); Pdu p = r.read(9000); check(p != null && p.status == 0x08 || p != null && p.status == 0, "T-05a Redis not answering: submit still gets an answer: " + p);

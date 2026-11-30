@@ -570,49 +570,24 @@ public class MultiSmppSession extends AbstractCommonSession implements PendingSu
                 	String msgType = msg.getMessageType();
                 	if (GmmsMessage.MSG_TYPE_SUBMIT.equalsIgnoreCase(msgType) ||
                             GmmsMessage.MSG_TYPE_DELIVERY.equalsIgnoreCase(msgType)) {
-                        	if(customerInfo.isSmsOptionChargeByGateWay()){
-                            try {
-                            	Long stock = gmmsUtility.getRedisClient().stock("stock:"+customerInfo.getSSID(), 1);
-          					     if (stock==null || stock<0) {
-          					    	 if(log.isInfoEnabled()){
-          		                        	log.info(msg, "Request PDU is blocked by billing, and msg is {}", msg);
-          		                		}					    	 					    	
-                    MetricsCollector.getInstance().incrementCounter(MetricsNames.business(
-                            MetricsNames.FLOW_SERVER, msg, MetricsNames.ACTION_REJECTED_BEFORE_REDIS));
-                    MetricsCollector.getInstance().incrementCounter(MetricsNames.ssid(
-                            MetricsNames.STAGE_IN_SUBMIT, msg, false, MetricsNames.ACTION_REJECTED_BEFORE_REDIS));
-          					    	 Response response = request.getResponse();
-     				                 response.setCommandStatus(com.king.gmms.protocol.smpp.util.Data.ESME_RPROVNOTALLWD);
-     				                 connection.send(response.getData().getBuffer()); 
-          							 return;
-          						 }
-							} catch (Exception e) {
-								log.warn(msg,"Fail to send response");
-								return;
-							}       					     
-                       	  }
-                        	if(customerInfo.isSmsOptionChargeCountryByGateWay()){
-                                try {
-                                	String cc = PhoneUtils.getRegionCodeByPhone(msg.getRecipientAddress());
-                                	Long stock = gmmsUtility.getRedisClient().stock("stock:"+customerInfo.getSSID()+":"+cc, 1);
-              					     if (stock!=null && stock<0) {
-              					    	 if(log.isInfoEnabled()){
-              		                        	log.info(msg, "Request PDU is blocked by billing, and msg is {}", msg);
-              		                		}					    	 					    	
-                    MetricsCollector.getInstance().incrementCounter(MetricsNames.business(
-                            MetricsNames.FLOW_SERVER, msg, MetricsNames.ACTION_REJECTED_BEFORE_REDIS));
-                    MetricsCollector.getInstance().incrementCounter(MetricsNames.ssid(
-                            MetricsNames.STAGE_IN_SUBMIT, msg, false, MetricsNames.ACTION_REJECTED_BEFORE_REDIS));
-              					    	 Response response = request.getResponse();
-         				                 response.setCommandStatus(com.king.gmms.protocol.smpp.util.Data.ESME_RPROVNOTALLWD);
-         				                 connection.send(response.getData().getBuffer()); 
-              							 return;
-              						 }
-    							} catch (Exception e) {
-    								log.warn(msg,"Fail to send response");
-    								return;
-    							}       					     
-                           	  }
+                        	if (!com.king.gmms.domain.GatewayCharge.charge(customerInfo, msg.getRecipientAddress(), 1)) {
+                        		// SMSOptionChargeByGateWay / SMSOptionChargeCountryByGateWay: the account's and the country's stock taken together
+                        		if (log.isInfoEnabled()) {
+                        			log.info(msg, "Request PDU is blocked by billing, and msg is {}", msg);
+                        		}
+                        		MetricsCollector.getInstance().incrementCounter(MetricsNames.business(
+                        				MetricsNames.FLOW_SERVER, msg, MetricsNames.ACTION_REJECTED_BEFORE_REDIS));
+                        		MetricsCollector.getInstance().incrementCounter(MetricsNames.ssid(
+                        				MetricsNames.STAGE_IN_SUBMIT, msg, false, MetricsNames.ACTION_REJECTED_BEFORE_REDIS));
+                        		try {
+                        			Response response = request.getResponse();
+                        			response.setCommandStatus(com.king.gmms.protocol.smpp.util.Data.ESME_RPROVNOTALLWD);
+                        			connection.send(response.getData().getBuffer());
+                        		} catch (Exception e) {
+                        			log.warn(msg, "Fail to send response");
+                        		}
+                        		return;
+                        	}
                         
                         }
                 	
@@ -688,50 +663,24 @@ public class MultiSmppSession extends AbstractCommonSession implements PendingSu
 
                 	if (GmmsMessage.MSG_TYPE_SUBMIT.equalsIgnoreCase(msgType) ||
                             GmmsMessage.MSG_TYPE_DELIVERY.equalsIgnoreCase(msgType)) {
-                        	if(customerInfo.isSmsOptionChargeByGateWay()){
-                            try {
-                            	Long stock = gmmsUtility.getRedisClient().stock("stock:"+customerInfo.getSSID(), 1);
-          					     if (stock == null || stock<0) {
-          					    	 if(log.isInfoEnabled()){
-          		                        	log.info(msg, "Request PDU is blocked by billing, and msg is {}", msg);
-          		                		}					    	 					    	
-                    MetricsCollector.getInstance().incrementCounter(MetricsNames.business(
-                            MetricsNames.FLOW_SERVER, msg, MetricsNames.ACTION_REJECTED_BEFORE_REDIS));
-                    MetricsCollector.getInstance().incrementCounter(MetricsNames.ssid(
-                            MetricsNames.STAGE_IN_SUBMIT, msg, false, MetricsNames.ACTION_REJECTED_BEFORE_REDIS));
-          					    	 Response response = request.getResponse();
-     				                 response.setCommandStatus(com.king.gmms.protocol.smpp.util.Data.ESME_RPROVNOTALLWD);
-     				                 connection.send(response.getData().getBuffer()); 
-          							 return;
-          						 }
-							} catch (Exception e) {
-								log.warn(msg,"Fail to send response");
-								return;
-							}       					     
-                       	  }
-                        	
-                    	if(customerInfo.isSmsOptionChargeCountryByGateWay()){
-                            try {
-                            	String cc = PhoneUtils.getRegionCodeByPhone(msg.getRecipientAddress());
-                            	Long stock = gmmsUtility.getRedisClient().stock("stock:"+customerInfo.getSSID()+":"+cc, 1);
-          					     if (stock!=null && stock<0) {
-          					    	 if(log.isInfoEnabled()){
-          		                        	log.info(msg, "Request PDU is blocked by billing, and msg is {}", msg);
-          		                		}					    	 					    	
-                    MetricsCollector.getInstance().incrementCounter(MetricsNames.business(
-                            MetricsNames.FLOW_SERVER, msg, MetricsNames.ACTION_REJECTED_BEFORE_REDIS));
-                    MetricsCollector.getInstance().incrementCounter(MetricsNames.ssid(
-                            MetricsNames.STAGE_IN_SUBMIT, msg, false, MetricsNames.ACTION_REJECTED_BEFORE_REDIS));
-          					    	 Response response = request.getResponse();
-     				                 response.setCommandStatus(com.king.gmms.protocol.smpp.util.Data.ESME_RPROVNOTALLWD);
-     				                 connection.send(response.getData().getBuffer()); 
-          							 return;
-          						 }
-							} catch (Exception e) {
-								log.warn(msg,"Fail to send response");
-								return;
-							}       					     
-                       	  }
+                        	if (!com.king.gmms.domain.GatewayCharge.charge(customerInfo, msg.getRecipientAddress(), 1)) {
+                        		// SMSOptionChargeByGateWay / SMSOptionChargeCountryByGateWay: the account's and the country's stock taken together
+                        		if (log.isInfoEnabled()) {
+                        			log.info(msg, "Request PDU is blocked by billing, and msg is {}", msg);
+                        		}
+                        		MetricsCollector.getInstance().incrementCounter(MetricsNames.business(
+                        				MetricsNames.FLOW_SERVER, msg, MetricsNames.ACTION_REJECTED_BEFORE_REDIS));
+                        		MetricsCollector.getInstance().incrementCounter(MetricsNames.ssid(
+                        				MetricsNames.STAGE_IN_SUBMIT, msg, false, MetricsNames.ACTION_REJECTED_BEFORE_REDIS));
+                        		try {
+                        			Response response = request.getResponse();
+                        			response.setCommandStatus(com.king.gmms.protocol.smpp.util.Data.ESME_RPROVNOTALLWD);
+                        			connection.send(response.getData().getBuffer());
+                        		} catch (Exception e) {
+                        			log.warn(msg, "Fail to send response");
+                        		}
+                        		return;
+                        	}
                         }
                 	
                 	// V4.0 异步化：将消息提交到 Redis Stream (Submit-MQ)

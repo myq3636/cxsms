@@ -5,6 +5,20 @@ import com.king.message.gmms.GmmsStatus;
 
 /** Core checks before routing: sender and content lists, numbers, recipient rules, size, per-recipient limit, duplicates. */
 public class CoreCheckIT extends CoreBizSupport {
+	static final String RULES_86 = "[\n{\"cc\":\"86\",\"lens\":[13],\"allowPrefixList\":[\"8613\",\"8615\"]}";
+	static final String RULE_66 = "{\"cc\":\"66\",\"lens\":[11],\"blackPrefixList\":[\"6680\"]}";
+	static final String RULE_55 = "{\"cc\":\"55\",\"lens\":[13],\"formatRegex\":\"55[0-9][0-9]9\\\\d{4,}\"}";
+
+	/** the status of the OUT_SUBMIT CDR of an MT, "none" when there is none */
+	static String outSubmitStatus(String id) throws Exception {
+		waitFor(() -> !cdrLines(id, "OUT_SUBMIT").isEmpty(), 3000);
+		java.util.List<String> l = cdrLines(id, "OUT_SUBMIT");
+		if (l.isEmpty()) return "none";
+		String line = logLine(id, "[CDR] type=OUT_SUBMIT");
+		if (line != null && line.contains("status=")) return line.replaceAll(".*status=(-?\\d+).*", "$1");
+		return l.get(0).contains(",2260,") ? "2260" : "other";
+	}
+
 	public static void main(String[] a) throws Exception {
 		home = System.getProperty("a2p_home");
 		StringBuilder cm = new StringBuilder(cust("V401", 401, ""));
@@ -16,6 +30,8 @@ public class CoreCheckIT extends CoreBizSupport {
 			{ "C312", "312", "" }, { "C313", "313", "CustomerTypeBySender: PA\n" }, { "C314", "314", "" }, { "C315", "315", "" }, { "C316", "316", "" },
 		};
 		for (String[] x : c) { cm.append(cust(x[0], Integer.parseInt(x[1]), x[2])); route(x[0], Integer.parseInt(x[1]), "A2PMainRouting: (Priority=30,PhonePrefix=86;852;65,Relay=V401)"); }
+		cm.append(cust("C317", 317, ""));
+		route("C317", 317, "A2PMainRouting: (Priority=30,PhonePrefix=86;66;55;44,Relay=V401)");
 		appendCm(cm.toString());
 		conf("senderactiondir/-1_sender_blacklist.cfg", "86:GLOBALBAD\n65:SGBAD\n");
 		conf("senderactiondir/301_sender_blacklist.cfg", "86:CUSTBAD\n65:CUSTBAD65\n");
@@ -29,7 +45,7 @@ public class CoreCheckIT extends CoreBizSupport {
 		conf("senderactiondir/303_sender_whitelist.cfg", "86:wl:GOODONE:x\n65:wl:GOODSG:x\n");
 		conf("contentactiondir/-1_content_blacklist.cfg", "86:globalforbidden\n");
 		conf("contentactiondir/304_content_blacklist.cfg", "86:custforbidden\n");
-		conf("recipientRuleFile.cfg", "[\n{\"cc\":\"86\",\"lens\":[13],\"allowPrefixList\":[\"8613\",\"8615\"]}\n]\n");
+		conf("recipientRuleFile.cfg", RULES_86 + ",\n" + RULE_66 + ",\n" + RULE_55 + "\n]\n");
 		try {
 			start();
 			Thread.sleep(800);
@@ -75,6 +91,17 @@ public class CoreCheckIT extends CoreBizSupport {
 			o = send(306, "1234567", DST, "x"); check(o.rssid == -1 && o.dr != null, "CK-10c sender shorter than SMSOptionOriMinNumberLen: not routed: " + o);
 			o = send(300, "18667991226", "8619900000000", "x"); check(o.rssid == -1 && o.dr != null && o.dr.getStatusCode() != 10000, "CK-11a recipient prefix outside recipientRuleFile: not routed: " + o);
 			o = send(300, "18667991226", "86138000000", "x"); check(o.rssid == -1 && o.dr != null, "CK-11b length outside recipientRuleFile: not routed: " + o);
+			o = send(317, "18667991226", "8619900000000", "x");
+			check(o.rssid == -1 && "2260".equals(outSubmitStatus(o.id)) && o.dr != null && o.dr.getStatusCode() == GmmsStatus.UNDELIVERY_RECIPIENT_ERROR.getCode() && o.inCdr == 1,
+					"CK-11c the rule failed: OUT_SUBMIT CDR 2260 (MSG_RECIPIET_RULE_ERROR), DR 10402, one IN_SUBMIT CDR: out=" + outSubmitStatus(o.id) + " " + o);
+			o = send(317, "18667991226", "66801234567", "x"); check(o.rssid == -1 && "2260".equals(outSubmitStatus(o.id)), "CK-11d 66: prefix on blackPrefixList 6680: 2260: " + o);
+			o = send(317, "18667991226", "66812345678", "x"); check(o.routedTo(401), "CK-11e 66: 11 digits, not on the blacklist: routed: " + o);
+			o = send(317, "18667991226", "6681234567", "x"); check(o.rssid == -1 && "2260".equals(outSubmitStatus(o.id)), "CK-11f 66: 10 digits, lens [11]: 2260: " + o);
+			o = send(317, "18667991226", "5511912345678", "x"); check(o.routedTo(401), "CK-11g 55: matches formatRegex 55[0-9][0-9]9\\d{4,}: routed: " + o);
+			o = send(317, "18667991226", "5511812345678", "x"); check(o.rssid == -1 && "2260".equals(outSubmitStatus(o.id)), "CK-11h 55: 13 digits but not the formatRegex: 2260: " + o);
+			o = send(317, "18667991226", "447911123456", "x"); check(o.routedTo(401), "CK-11i 44: a country not in the file: not checked, routed: " + o);
+			o = send(317, "18667991226", "+8619900000000", "x");
+			check(o.rssid == -1 && "2260".equals(outSubmitStatus(o.id)), "CK-11j +8619900000000 (with +): the 86 rule applies too: 2260: out=" + outSubmitStatus(o.id) + " " + o);
 			GmmsMessage ucs = msg(300, "18667991226", DST, "x"); ucs.setContentType("UnicodeBigUnmarked"); ucs.setMessageSize(141); o = send(ucs); check(o.rssid == -1 && o.dr != null, "CK-12a non-ASCII over 140 bytes: rejected: " + o);
 			ucs = msg(300, "18667991226", DST, "x"); ucs.setContentType("UnicodeBigUnmarked"); ucs.setMessageSize(140); o = send(ucs); check(o.routedTo(401), "CK-12b exactly 140 bytes: routed: " + o);
 			ucs = msg(310, "18667991226", DST, "x"); ucs.setContentType("UnicodeBigUnmarked"); ucs.setMessageSize(141); o = send(ucs); check(o.routedTo(401), "CK-12c NeedCheckMsgSize=false: routed: " + o);
@@ -85,6 +112,13 @@ public class CoreCheckIT extends CoreBizSupport {
 			o = send(308, "18667991226", "8613900000020", "same"); check(o.routedTo(401), "CK-14a first routed: " + o);
 			o = send(308, "18667991226", "8613900000020", "same"); check(o.rssid == -1, "CK-14b same content within the period: duplicate, not routed: " + o);
 			o = send(308, "18667991226", "8613900000020", "different"); check(o.routedTo(401), "CK-15 different content: not a duplicate: " + o);
+
+			// ---- RELOAD_RECIPIENT_RULE: 66 changed to lens [10] (last: it rewrites the file) ----
+			conf("recipientRuleFile.cfg", RULES_86 + ",\n" + RULE_66.replace("[11]", "[10]") + ",\n" + RULE_55 + "\n]\n");
+			jedis.publish("channel:gmms:control", "RELOAD_RECIPIENT_RULE");
+			Thread.sleep(1500);
+			o = send(317, "18667991226", "6681234567", "x"); check(o.routedTo(401), "CK-11k after RELOAD_RECIPIENT_RULE (66 lens [10]): 10 digits routed: " + o);
+			o = send(317, "18667991226", "66812345678", "x"); check(o.rssid == -1 && "2260".equals(outSubmitStatus(o.id)), "CK-11l and 11 digits now 2260: " + o);
 		} catch (Throwable t) { t.printStackTrace(System.out); failures++; }
 		exit();
 	}

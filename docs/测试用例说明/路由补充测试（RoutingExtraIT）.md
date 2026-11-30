@@ -1,7 +1,7 @@
 # 路由补充测试（RoutingExtraIT）
 
 > 日期：2026-11-27。用例代码：`regression/test/it/RoutingExtraIT.java`，套件 `RoutingExtraIT`（`regression/suites.txt`，it 模式）；模拟程序：`regression/test/it/EnumMock.java`。
-> 补的是另外三组路由用例没有覆盖的内容（各文档第 6 节）：运营商层（ENUM 查询）、ENUM 和 IR21 查询本身、二次路由、轮流选通道、排除关键字、系统路由替换的重新加载、黑洞比例。
+> 补的是另外三组路由用例没有覆盖的内容（各文档第 6 节）：运营商层（ENUM 查询）、ENUM 和 IR21 查询本身、二次路由、轮流选通道、排除关键字、系统路由替换的重新加载、黑洞比例、进过黑洞的号码一段时间内不再进黑洞（`SMSOptionCheckRecipientNotContinueFilter`）。
 
 ## 1. 结论
 
@@ -9,6 +9,7 @@
 |---|---|
 | 通过 | 运营商层的选路（具体运营商、国家级、`-2`、通道不能用时的运营商备份）；运营商层压过更长的前缀；ENUM 只对配置的号段查、没配地址时用全局地址；ENUM 失败、HTTP 500、不是 JSON、没有数据、号码不存在、超时都按前缀路由，消息不丢；40 条并发查询没有串号；二次路由；`Relay=V1,V2,V3` 轮流；`ExcludeKeywordId`；`RELOAD_SYSTEM_REPLACE`；按通道和按比例进黑洞；通道的发送时间窗 |
 | **测出并已修复** | **OP-06**：运营商通道发送失败后不走运营商层的备份（同时 CDR 的运营商列一直是 0）；**SR-06**：`SMSOptionSecondRoutingRecPrefix: all` 不生效。见第 6 节 |
+| **测出并已修复（2026-11-30）** | **NC-09**：`SMSOptionCheckRecipientNotContinueFilter` 的客户，规则的 `Relay` 只有黑洞通道时，有效期内的第二条路由失败（2120，DR 10402），旧代码是照样进黑洞；**多个 Core**：记录在每个 Core 自己的内存里，换发送方、另一条长短信可能到另一个 Core，再进一次黑洞，改成 Redis 共用。见 4.10、第 7 节 |
 | 后补 | IR21 的成功路径：测试服务器 11-27 装上 `dig` 后测试通过（4.3）；ENUM 超时改成配置项 `EnumQueryTimeoutMs`，默认 5 秒（4.2）；多个 Core 同时重新加载路由（《路由重新加载测试（IncrementalRoutingIT）》第 7 节） |
 
 ## 2. 模拟程序 EnumMock
@@ -87,6 +88,10 @@ Protocol: SMPP
 | V932～V949、V951～V954 | 932～954 | — |
 | V950 | 950 | `SMSOptionDeliveryStartTime`、`SMSOptionDeliveryEndTime`：当前时间 2～3 小时之后（GMT，4.9） |
 | BH | 490 | `Role: blackhole` |
+| V955 | 955 | —（4.10） |
+| C985、C987 | 985、987 | `SMSOptionCheckRecipientNotContinueFilter: yes`、`SMSOptionRecipientContinueFilterExpiredTime: 3`（4.10） |
+| C986 | 986 | —（4.10） |
+| C988 | 988 | `SMSOptionCheckRecipientNotContinueFilter: yes`（有效期默认 300 秒，4.10） |
 
 V999 不在 cm.cfg 里，用来测“通道不存在”。其他：
 
@@ -354,6 +359,30 @@ GmmsConfig 要有 `BlackholeSsid=490`。`BlackholePercent` 里的 `R_SSID` 是**
 
 Client 给 submit_sm 填 MCC/MNC 也改成了按通道，但只在原客户是透传模式时才执行，而且 ENUM 已经设了 `rMncMcc`，按通道取配置的那一步走不到，这里没有单独测。
 
+### 4.10 进过黑洞的号码一段时间内不再进黑洞（`SMSOptionCheckRecipientNotContinueFilter`）
+
+**逻辑**：客户开了 `SMSOptionCheckRecipientNotContinueFilter: yes`，它的 MT 被路由到 role=blackhole 的通道时，记下这个接收号码，有效期 `SMSOptionRecipientContinueFilterExpiredTime`（秒，默认 300，从这一次算起，期间不会续期）。有效期内这个客户发往这个号码的 MT，规则的 `Relay` 取**第一个不是黑洞的通道**（不看权重，和以前一样）；`Relay` 里只有黑洞通道时照常选（进黑洞）；过了有效期正常路由。只认 role=blackhole 的通道，按比例进黑洞（4.8 的 `BlackholePercent`）不记录。记录同时放在本 Core 的内存和 Redis `notcontinue:{客户ssid}:{接收号码}`（带同样的过期时间）里，各 Core 共用；Redis 不通时当作没有记录，正常路由。
+
+**配置**：C985 / C986 / C988 路由 `A2PMainRouting: (Priority=30,PhonePrefix=86,Relay=BH:100,V955:0)`（正常时一定进黑洞，有记录时取 V955）；C987 路由 `Relay=BH`。进黑洞的判断：不进任何出向流，OUT_SUBMIT CDR 的 rssid 是 490。
+
+| ID | 情况 | 预期 | 结果 |
+|---|---|---|---|
+| NC-01 | C985 第一条发往 8613800006001 | 进黑洞 | 通过 |
+| NC-02 | 有效期（3 秒）内同一号码 | V955 | 通过 |
+| NC-03 | 换个发送方、同一号码 | V955 | 通过 |
+| NC-04 | 另一个号码 | 进黑洞 | 通过 |
+| NC-05 | 等 3.5 秒 | 正常路由，又进黑洞 | 通过 |
+| NC-06 | 接着的有效期内 | V955 | 通过 |
+| NC-07 | C986（没开这个选项） | 两次都进黑洞 | 通过 |
+| NC-08 | C988（不配有效期，默认 300 秒） | 第二条 V955 | 通过 |
+| NC-09 | C987，`Relay=BH`（只有黑洞） | 两次都进黑洞 | 修复前失败：第二条路由失败 2120、DR 10402；修复后通过 |
+| NC-10 | 进黑洞后看 Redis | `notcontinue:985:{号码}`，TTL 3 秒 | 通过 |
+| NC-11 | 清空本 Core 的内存记录（相当于另一个 Core 或 Core 重启） | 靠 Redis，V955 | 通过 |
+| NC-12 | 直接在 Redis 写 `notcontinue:985:{新号码}`（相当于另一个 Core 刚把它送进黑洞） | 这里发的第一条就是 V955 | 通过 |
+| NC-13 | C986 没开这个选项 | 不写 Redis key | 通过 |
+
+多个 Core 是在单进程里模拟的（NC-11、NC-12）。
+
 ## 5. 最近一次结果
 
 | 时间 | 环境 | 结果 |
@@ -361,6 +390,8 @@ Client 给 submit_sm 填 MCC/MNC 也改成了按通道，但只在原客户是�
 | 2026-11-27 | 测试服务器（修复前，提交 `79173c7` 的代码） | 36 项通过、2 项失败（OP-06、SR-06） |
 | 2026-11-27 | 测试服务器（修复后） | 45 项全部通过 |
 | 2026-11-27 | 测试服务器（`EnumQueryTimeoutMs`、装了 `dig`） | 49 项全部通过 |
+| 2026-11-30 | 测试服务器，加 NC-01～09，现有代码 | 57 项通过，NC-09 失败 |
+| 2026-11-30 | 测试服务器，修复 NC-09、改成 Redis 共用，加 NC-10～13 | 62 项全部通过 |
 
 ## 6. 修复（2026-11-27）
 
@@ -384,3 +415,10 @@ roperator 保住以后，和通道有关的判断都改成按 rssid（见 4.1 �
 | 问题 | 说明 |
 |---|---|
 | 透传模式的客户 | 消息进来时按 PDU 的 MCC/MNC 设了 roperator（运营商客户的 ssid），反序列化不再覆盖后会一直保留；这类客户如果配了运营商路由，会拿这个 ssid 去匹配 `Opid`。这和旧架构一致，没有单独测 |
+
+## 7. 修复（2026-11-30）：`SMSOptionCheckRecipientNotContinueFilter`
+
+| 问题 | 原因 | 修复 |
+|---|---|---|
+| `Relay` 只有黑洞通道时，有效期内的 MT 路由失败（NC-09） | 路由重构（`c9c19d3`）后 `RuleRouter` 在有记录时只允许非黑洞通道，选不出就是 0，当成路由失败；旧代码 `getMixRoutingSsid` 只在 Relay 有多个通道时才看记录，全是黑洞时按权重选，只有一个通道时不看记录 | `RuleRouter`：有记录但 `Relay` 里没有非黑洞通道时照常选（主路由和备份路由都是） |
+| 多个 Core 时不可靠 | 记录只在每个 Core 自己的内存里（Guava Cache）；MT 按“客户+发送方+接收号码”（长短信再加参考号）分到 Core，同一号码换个发送方或另一条长短信可能到另一个 Core；Core 重启、这个客户被 `RELOAD_CUSTOMER` 重建时也会丢 | 记录同时写进 Redis `notcontinue:{客户ssid}:{接收号码}`（state Redis，`SETEX` 有效期）。查的时候先查本 Core 的内存，没有再查 Redis（只对开了这个选项的客户）。`A2PCustomerManager.markRecipientBlackholed` / `recipientRecentlyBlackholed`，`IOSMSDispatcher` 写，`routeToFirstChannel` 读 |

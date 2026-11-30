@@ -56,6 +56,9 @@ Protocol: SMPP
 | V901～V916、V919～V924 | `SMSOptionSubmitRetryCode: 2500`<br>`SMSOptionMTRetryPolicy: 1S,1S,1S` |
 | V917 | 无（**没有重试码**：发送失败不改道） |
 | V918 | 同上面的两行，再加 `SMSSpecialSupportContentLengthByCountry: (prefix=86,value=50::deny)`（发往 86 的内容超过 50 字节不能用这个通道） |
+| V925 | 同上面的两行，再加 `SMSSpecialSupportContentLengthByCountry: (prefix=86,value=50::deny);(prefix=8613,value=100::deny);(prefix=8618,value=100::deny)`（前缀重叠） |
+| V926 | 同上面的两行，再加 `SMSSpecialSupportContentLengthByCountry: (prefix=86,value=100::deny)` |
+| V927 | 同上面的两行，再加 `SMSSpecialSupportContentLengthByCountry: (prefix=86,value=0:10:allow\|11:20:deny\|21::allow)`（多段区间） |
 
 `SMSOptionMTRetryPolicy: 1S,1S,1S`：级别用完后按 1 秒的间隔重试主路由。V999 **不在 cm.cfg 里**，用来测“通道不存在”。
 
@@ -185,6 +188,7 @@ cm.cfg：
 | C961 | 961 | — |
 | C962 | 962 | — |
 | C963 | 963 | — |
+| C964～C967 | 964～967 | — |
 
 routing：
 
@@ -205,6 +209,20 @@ A2PMainRouting: (Priority=10,PhonePrefix=86,Relay=V911)
 A2PBackupRouting: (Priority=10,PhonePrefix=852,Relay=V919)
 A2PRoutingRelay: (PhonePrefix=86,Relay=V901)
 
+# C964_routingInfo.cfg   只有主路由 V918，没有备份
+CCBSSID: 964
+A2PMainRouting: (Priority=10,PhonePrefix=86,Relay=V918)
+
+# C965_routingInfo.cfg   备份 1 级的通道也有长度限制
+CCBSSID: 965
+A2PMainRouting: (Priority=10,PhonePrefix=86,Relay=V918)
+A2PBackupRouting: (Priority=10,PhonePrefix=86,Relay=V926)
+A2PBackup2Routing: (Priority=10,PhonePrefix=86,Relay=V919)
+
+# C966_routingInfo.cfg / C967_routingInfo.cfg   主路由 V925 / V927，备份 V919
+A2PMainRouting: (Priority=10,PhonePrefix=86,Relay=V925)
+A2PBackupRouting: (Priority=10,PhonePrefix=86,Relay=V919)
+
 # SVC9_default_routingInfo.cfg   业务类型 SVC9 的默认路由（C952 没有自己的文件）
 A2PMainRouting: (Priority=30,PhonePrefix=86,Relay=V910)
 ```
@@ -216,6 +234,20 @@ A2PMainRouting: (Priority=30,PhonePrefix=86,Relay=V910)
 | RR-I02a | 内容长度允许：用主路由 | C961 | 内容 `short` | V918 | |
 | RR-I02b | 内容超过主路由通道的限制：选路时就用备份 1 级 | C961 | 内容 `this text is longer than the fifty bytes channel V918 takes`（超过 50 字节） | V919 | 《路由配置说明》3.3、例 8 |
 | RR-I02c | 记录了级别 | 同上 | — | 出向流里这条 MT 的 `routingLevel` 是 1 | |
+| RR-I02d | 超过主路由通道的限制，没有备份路由 | C964 | 60 字节 | 路由失败，客户收到 DR 10402 | |
+| RR-I02e | 备份 1 级的通道允许 | C965 | 60 字节 | V926（超过 V918 的 50，没超过 V926 的 100） | |
+| RR-I02f | 备份 1 级的通道也不允许：找下一级 | C965 | 120 字节 | V919，`routingLevel=2` | |
+| RR-I02g | UCS2 按字节算 | C961 | UCS2，30 个汉字（60 字节） | V919 | |
+| RR-I02h | 同上 | C961 | UCS2，20 个汉字（40 字节） | V918 | |
+| RR-I02i | 前缀重叠：取最长的前缀 | C966 | 发往 8613…，80 字节 | V925（按 8613 的 100） | |
+| RR-I02j | 同上 | C966 | 发往 8613…，120 字节 | V919 | |
+| RR-I02k | 只有 86 能匹配 | C966 | 发往 8620…，80 字节 | V919（按 86 的 50） | |
+| RR-I02l | 同上 | C966 | 发往 8620…，40 字节 | V925 | |
+| RR-I02q | 前缀重叠，HashMap 里 86 排在 8618 前面 | C966 | 发往 8618…，80 字节 | V925（按 8618 的 100）；旧代码取了 86，走 V919，这条在旧代码上失败 | |
+| RR-I02m | 多段区间 `0:10:allow\|11:20:deny\|21::allow` | C967 | 8 字节 | V927 | |
+| RR-I02n | 同上 | C967 | 15 字节 | V919 | |
+| RR-I02o | 区间两端都包含 | C967 | 20 字节 | V919 | |
+| RR-I02p | 同上 | C967 | 25 字节 | V927 | |
 | RR-I01b | 主路由通道不在 cm.cfg：备份 1 级 | C962 | — | V919 | |
 | RR-I06b | 主路由没有 852 的规则：备份 1 级 | C963 | 接收 85212345678 | V919 | |
 | RR-D-default | 没有自己的路由文件：用业务类型的默认路由 | C952 | — | V910 | |
@@ -331,6 +363,7 @@ A2PBackup2Routing: (Priority=10,PhonePrefix=86,Relay=V913)
 | 时间 | 环境 | 结果 |
 |---|---|---|
 | 2026-11-26 | 测试服务器全量回归（提交 `79173c7` 的代码） | 56 项全部通过 |
+| 2026-11-30 | 测试服务器，RoutingRuleIT（内容长度改为取最长前缀，补 RR-I02d～q） | 70 项全部通过；只把长度检查换回旧代码时 RR-I02q 失败 |
 
 ## 6. 没有覆盖到的
 

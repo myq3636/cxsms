@@ -1,6 +1,6 @@
 # 前置检查测试（CoreCheckIT）
 
-> 日期：2026-11-27。用例代码：`regression/test/it/CoreCheckIT.java`，套件 `CoreCheckIT`（`regression/suites.txt`，it 模式），51 项检查。
+> 日期：2026-11-27。用例代码：`regression/test/it/CoreCheckIT.java`，套件 `CoreCheckIT`（`regression/suites.txt`，it 模式），61 项检查。
 > 功能清单见《Core模块功能与测试用例清单》第二节“前置检查”；配置项见《配置项说明》。按国家的 PA / NonPA、号码 24 小时上限的按国家设置，另见《号码限额与发送方检查测试说明》（FunctionSyncIT）。
 
 ## 1. 测什么
@@ -75,6 +75,7 @@ Protocol: SMPP
 | C314 | 314 | — | 白名单只有 86 |
 | C315 | 315 | — | 65 的替换（rp）规则 |
 | C316 | 316 | — | 白名单写 `all`（所有国家） |
+| C317 | 317 | — | 接收号码规则（4.6），路由到 86、66、55、44 |
 
 ### 3.2 路由
 
@@ -84,6 +85,8 @@ Protocol: SMPP
 CCBSSID: 300
 A2PMainRouting: (Priority=30,PhonePrefix=86;852;65,Relay=V401)
 ```
+
+C317 是 `A2PMainRouting: (Priority=30,PhonePrefix=86;66;55;44,Relay=V401)`。
 
 ### 3.3 发送方名单（`conf/senderactiondir/`）
 
@@ -117,15 +120,28 @@ A2PMainRouting: (Priority=30,PhonePrefix=86;852;65,Relay=V401)
 
 ### 3.5 接收号码规则（`conf/recipientRuleFile.cfg`）
 
-JSON 数组，每个元素是一个国家的规则：`cc` 国家码，`lens` 允许的号码长度，`allowPrefixList` 允许的前缀；另外还可以写 `formatRegex`（格式正则）、`blackPrefixList`（禁止的前缀）。只检查以 `cc` 开头的号码。
+文件名是 `conf/recipientRuleFile.cfg`（日志里也叫 recipientRule.cfg），改了以后 `RELOAD_RECIPIENT_RULE`（文件 md5 不变不重新加载）。JSON 数组，每个元素是一个国家的规则，只检查以 `cc` 开头的号码，依次判断，任何一项不满足就是失败：
+
+| 字段 | 不满足 |
+|---|---|
+| `lens` | 号码长度不在列表里 |
+| `formatRegex` | 整个号码不匹配这个正则 |
+| `blackPrefixList` | 号码以其中某个前缀开头 |
+| `allowPrefixList` | 号码不以其中任何一个前缀开头 |
+
+文件里没有的国家不检查。接收号码开头的 `+` 在检查前已经去掉（`GmmsUtility.removePlusSign`）。
 
 ```json
 [
-{"cc":"86","lens":[13],"allowPrefixList":["8613","8615"]}
+{"cc":"86","lens":[13],"allowPrefixList":["8613","8615"]},
+{"cc":"66","lens":[11],"blackPrefixList":["6680"]},
+{"cc":"55","lens":[13],"formatRegex":"55[0-9][0-9]9\\d{4,}"}
 ]
 ```
 
-即发往 86 的号码必须是 13 位，并且以 8613 或 8615 开头。
+即：86 必须 13 位，以 8613 或 8615 开头；66 必须 11 位，不能以 6680 开头；55 必须 13 位，并且符合 `55` + 两位 + `9` + 至少 4 位数字。
+
+失败时（`CoreMessageProcessor.processInnerAck`）：写 IN_SUBMIT CDR；状态 **2260** `MSG_RECIPIET_RULE_ERROR`（“Msg Recipient length or rule error”），rssid 设为 `BlackholeSsid`（没配为 -1）；写 OUT_SUBMIT CDR（2260）；客户要 DR 时回失败 DR **10402**。不路由、不发出。客户是店存模式或消息定时发送（存进 SMQ）时不做这项检查。
 
 ## 4. 用例
 
@@ -203,6 +219,16 @@ JSON 数组，每个元素是一个国家的规则：`cc` 国家码，`lens` 允
 | CK-10c | 发送方短于 8 位 | C306 | 发送方 `1234567` | 不路由，10404 |
 | CK-11a | 前缀不在 `recipientRuleFile` 允许的列表里 | C300 | 接收 `8619900000000` | 不路由，10402 |
 | CK-11b | 长度不符合 `recipientRuleFile` | C300 | 接收 `86138000000`（11 位） | 不路由，10402 |
+| CK-11c | 规则失败时的记录 | C317 | 接收 `8619900000000` | OUT_SUBMIT CDR 状态 2260，DR 10402，IN_SUBMIT CDR 一条 |
+| CK-11d | 66：在 `blackPrefixList`（6680）里 | C317 | 接收 `66801234567` | 2260 |
+| CK-11e | 66：11 位，不在黑名单 | C317 | 接收 `66812345678` | 路由出去 |
+| CK-11f | 66：10 位（`lens` 11） | C317 | 接收 `6681234567` | 2260 |
+| CK-11g | 55：符合 `formatRegex` | C317 | 接收 `5511912345678` | 路由出去 |
+| CK-11h | 55：13 位但不符合 `formatRegex`（第 5 位不是 9） | C317 | 接收 `5511812345678` | 2260 |
+| CK-11i | 44：文件里没有这个国家 | C317 | 接收 `447911123456` | 不检查，路由出去 |
+| CK-11j | 号码带 `+` | C317 | 接收 `+8619900000000` | `+` 去掉后按 86 的规则：2260 |
+| CK-11k | 改成 66 `lens` [10]，`RELOAD_RECIPIENT_RULE`（放在最后，会改写文件） | C317 | 接收 `6681234567` | 路由出去 |
+| CK-11l | 同上 | C317 | 接收 `66812345678` | 2260 |
 
 ### 4.7 消息长度
 
@@ -236,6 +262,7 @@ JSON 数组，每个元素是一个国家的规则：`cc` 国家码，`lens` 允
 |---|---|---|
 | 2026-11-26 | 测试服务器全量回归（提交 `79173c7`） | 51 项全部通过 |
 | 2026-11-27 | 测试服务器全量回归（本次修改后） | 51 项全部通过；表里的 DR 状态码取自这次的实测输出 |
+| 2026-11-27 | 测试服务器，补了接收号码规则的用例（CK-11c～l）后单独运行 | 61 项全部通过 |
 
 ## 6. 没有覆盖到的
 
@@ -244,7 +271,7 @@ JSON 数组，每个元素是一个国家的规则：`cc` 国家码，`lens` 允
 | 内容白名单（`_content_whitelist.cfg`） | 没有用例 |
 | 接收方黑名单（`conf/recipientactiondir/`） | 没有用例 |
 | 全局黑名单、白名单（`conf/blacklist.cfg`、`whitelist.cfg`） | 没有用例 |
-| `recipientRuleFile` 的 `formatRegex`、`blackPrefixList` | 只测了 `lens` 和 `allowPrefixList` |
+| 店存模式、定时发送的 MT 的接收号码规则 | 存进 SMQ 时、之后从 SMQ 发出时都不做这项检查（旧代码也是这样），没有用例 |
 | 重复消息：超过 `DuplicateMessagePeriod` 后再发、不在 `DuplicateMessageServiceTypeIDList` 里的 service type | 没有用例 |
 | 名单修改后 `RELOAD_SENDER_BLACKLIST` 等命令生效 | CoreContentIT 测了发送方黑名单的重新加载，其他名单没有 |
 | 按国家的 PA / NonPA（`SMSOptionCustomerTypeCountry`）、按国家的号码上限、名单里的特殊字符和空格 | 在 FunctionSyncIT（《号码限额与发送方检查测试说明》） |

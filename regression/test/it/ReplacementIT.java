@@ -25,6 +25,43 @@ public class ReplacementIT extends CoreContentIT {
 	}
 	static String text(GmmsMessage g) { return g == null ? "none" : "[" + g.getTextContent() + "]"; }
 	static boolean is(GmmsMessage g, String text) { return g != null && text.equals(g.getTextContent()); }
+	/**
+	 * An MT split for V832 (retry code 2500, a random sender, split by 70): part 2 fails, goes to RMQ and is sent again by
+	 * MQM. It must go out as it went the first time: the same text, the same sender, not replaced again, no template failure.
+	 */
+	static void partRetry(String id, GmmsMessage m, int parts, boolean contentReplaced) throws Exception {
+		q.produceSubmitMessage(m);
+		final String mid = m.getMsgID();
+		waitFor(() -> inStreams("stream:mt:routed:832:*", mid).size() >= parts, 8000);
+		List<GmmsMessage> first = inStreams("stream:mt:routed:832:*", mid);
+		GmmsMessage p2 = null;
+		Set<String> senders = new TreeSet<String>();
+		StringBuilder whole = new StringBuilder();
+		for (GmmsMessage p : first) {
+			senders.add(p.getSenderAddress());
+			whole.append(p.getTextContent());
+			if (p.getSplitStatus() == 2) p2 = p;
+		}
+		check(first.size() == parts && p2 != null && senders.size() == 1,
+				id + "a split into " + first.size() + " parts with one sender " + senders + ": " + whole);
+		if (contentReplaced) check(whole.toString().startsWith("foofoo ") && whole.toString().endsWith(" foofoo end") && p2 != null && p2.getTextContent().contains("foofoo"),
+				id + "b the text replaced once before the split, part 2 has a foofoo too (replaced again it would be foofoofoofoo): part 2 [" + (p2 == null ? "" : p2.getTextContent()) + "]");
+		else check(whole.toString().startsWith("your code is 1357, ") && p2 != null && !p2.getTextContent().contains("1357"),
+				id + "b the template before the split, its code only in part 1: part 2 [" + (p2 == null ? "" : p2.getTextContent()) + "]");
+		if (p2 == null) return;
+		final String text2 = p2.getTextContent(), sender2 = p2.getSenderAddress();
+		fail(p2, GmmsStatus.COMMUNICATION_ERROR);
+		check(sqlSeen("INSERT", "RMQ", mid, 1), id + "c part 2 failed (2500): in RMQ");
+		check(q.produceMqmSubmitMessage(fromRmq(p2, 1)), id + "d MQM sends part 2 again");
+		waitFor(() -> inStreams("stream:mt:routed:832:*", mid).size() >= parts + 1, 8000);
+		List<GmmsMessage> after = inStreams("stream:mt:routed:832:*", mid);
+		GmmsMessage again = after.size() > parts ? after.get(after.size() - 1) : null;
+		check(again != null && again.getSplitStatus() == 2 && text2.equals(again.getTextContent()) && sender2.equals(again.getSenderAddress()),
+				id + "e sent again as the first time: the same text and sender " + sender2 + ": "
+						+ (again == null ? "none" : "split=" + again.getSplitStatus() + " sender=" + again.getSenderAddress() + " same text=" + text2.equals(again.getTextContent())));
+		check(dr(m.getOSsID(), mid, 1500) == null, id + "f no DR (no template failure 10503, nothing failed)");
+	}
+
 	/** the status of the OUT_SUBMIT CDR of a refused MT */
 	static String cdrStatus(String id) throws Exception {
 		waitFor(() -> !cdrLines(id, "OUT_SUBMIT").isEmpty(), 4000);
@@ -51,6 +88,24 @@ public class ReplacementIT extends CoreContentIT {
 		cm.append(cust("V817", 817, retry + "SMSOptionAddOriPrefix4NewMT: 11\n"));
 		cm.append(cust("V818", 818, "SMSOptionAddOriPrefix4NewMT: 22\n"));
 		cm.append(cust("V815", 815, "CustomerTypeBySender: VIP\n"));
+		String randomSender = "SMSOptionReplaceOriPrefix4NewMT: 149118,855%4&62%4|2000,66%4&62%4\n";
+		cm.append(cust("V819", 819, randomSender));
+		cm.append(cust("V831", 831, randomSender + "ChlMsgSplit: yes\nSMSOptionAsciiMsgSplitLen: 70\nMsgSplitLen: 70\n"));
+		cm.append(cust("R854", 854, ""));
+		cm.append(cust("R855", 855, ""));
+		cm.append(cust("R856", 856, "SMSOptionReplaceOriPrefix4NewMO: all, 149118\n"));
+		cm.append(cust("V832", 832, retry + randomSender + "ChlMsgSplit: yes\nSMSOptionAsciiMsgSplitLen: 70\nMsgSplitLen: 70\n"));
+		cm.append(cust("R857", 857, "SMSOptionContentReplacementPolicy: (prefix=all,value=foo:foofoo)\n"));
+		cm.append(cust("R858", 858, ""));
+		// Foreword of the channel
+		cm.append(cust("V833", 833, retry + "Foreword: MKTPT:2034:\n"));
+		cm.append(cust("V834", 834, "Foreword: FW2:\n"));
+		cm.append(cust("V835", 835, "Foreword: MKTPT:2034:\nChlMsgSplit: yes\nSMSOptionAsciiMsgSplitLen: 70\nMsgSplitLen: 70\n"));
+		cm.append(cust("R862", 862, "")).append(cust("R863", 863, "")).append(cust("R864", 864, ""));
+		// vendorTemplateReplacement.cfg: the channel's template
+		cm.append(cust("V839", 839, ""));
+		cm.append(cust("R868", 868, "")).append(cust("R869", 869, ""));
+		cm.append(cust("R870", 870, "SMSOptionAdvancedSenderReplacement: true\n"));
 		// A: content replacement policy
 		cm.append(cust("R810", 810, "SMSOptionContentReplacementPolicy: (prefix=all,value=foo:bar|hello^world:hi|spam|你好:您好)"
 				+ ";(prefix=86,value=baz:qux|\\{@phone#(\\d+)\\}:\\{@phone#(\\d+)\\})"
@@ -96,20 +151,37 @@ public class ReplacementIT extends CoreContentIT {
 		route("R848", 848, "A2PMainRouting: (Priority=30,PhonePrefix=86,Relay=V816)");
 		route("R849", 849, "A2PMainRouting: (Priority=30,PhonePrefix=86,Relay=V817)", "A2PBackupRouting: (Priority=30,PhonePrefix=86,Relay=V818)");
 		route("R850", 850, "A2PMainRouting: (Priority=30,PhonePrefix=86,Relay=V803)");
+		route("R862", 862, "A2PMainRouting: (Priority=30,PhonePrefix=86,Relay=V833)", "A2PBackupRouting: (Priority=30,PhonePrefix=86,Relay=V834)");
+		route("R863", 863, "A2PMainRouting: (Priority=30,PhonePrefix=86,Relay=V833)");
+		route("R864", 864, "A2PMainRouting: (Priority=30,PhonePrefix=86,Relay=V835)");
+		route("R868", 868, "A2PMainRouting: (Priority=30,PhonePrefix=86;852,Relay=V839)");
+		route("R869", 869, "A2PMainRouting: (Priority=30,PhonePrefix=86;852,Relay=V839)");
+		route("R870", 870, "A2PMainRouting: (Priority=30,PhonePrefix=86,Relay=V801)");
 		route("R851", 851, "A2PMainRouting: (Priority=30,PhonePrefix=86,Relay=V817)");
 		route("R852", 852, "A2PMainRouting: (Priority=30,PhonePrefix=86,Relay=V801)");
 		route("R853", 853, "A2PMainRouting: (Priority=30,PhonePrefix=86,Relay=V815)");
+		route("R854", 854, "A2PMainRouting: (Priority=30,PhonePrefix=86,Relay=V819)");
+		route("R855", 855, "A2PMainRouting: (Priority=30,PhonePrefix=86,Relay=V831)");
+		route("R856", 856, "A2PMainRouting: (Priority=30,PhonePrefix=86,Relay=V819)");
+		route("R857", 857, "A2PMainRouting: (Priority=30,PhonePrefix=86,Relay=V832)");
+		route("R858", 858, "A2PMainRouting: (Priority=30,PhonePrefix=86,Relay=V832,ReplaceContentByTemplate=TL)");
 
 		conf("contentTemplate.cfg", "[T1]\nEnglish: your code is $shortcode$ ok\nUNICODE: 验证码$shortcode$\n\n"
 				+ "[T2]\nEnglish: sender tpl $shortcode$\nSender: TPLSENDER\n\n"
 				+ "[T3_a]\nEnglish: pool a $shortcode$\nSender: POOLSENDER\n\n"
 				+ "[T86]\nEnglish: T86 $shortcode$\n\n[T8613]\nEnglish: T8613 $shortcode$\n\n"
-				+ "[T5]\nUNICODE: 只有中文$shortcode$\n");
+				+ "[T5]\nUNICODE: 只有中文$shortcode$\n\n"
+				+ "[TL]\nEnglish: your code is $shortcode$, " + "w".repeat(90) + "\n");
+		conf("vendorTemplateReplacement.cfg", "[VT839]\nCCBSSID: 839\nContentReplacement: (PhonePrefix=86,TemplateId=T1,SenderAddress=all,Ossid=-1,Rssid=839)"
+				+ ";(PhonePrefix=8613,TemplateId=T86,SenderAddress=SNDX,Ossid=-1,Rssid=839);(PhonePrefix=852,TemplateId=T2,SenderAddress=all,Ossid=868,Rssid=839)\n");
+		final String S870 = "[S870]\nCCBSSID: 870\nSenderReplacement: (PhonePrefix=86,SenderAddress=OLD7,ReplaceTo=NEW7,Ossid=870,Rssid=-1)"
+				+ ";(PhonePrefix=8613,SenderAddress=OLD8,ReplaceTo=NEW8,Ossid=870,Rssid=-1)\n";
 		conf("senderReplacement.cfg", "[S840]\nCCBSSID: 840\nSenderReplacement: (PhonePrefix=86,SenderAddress=OLD1,ReplaceTo=NEW1,Ossid=840,Rssid=-1)"
 				+ ";(PhonePrefix=8613,SenderAddress=OLD1,ReplaceTo=NEW13,Ossid=840,Rssid=-1);(PhonePrefix=all,SenderAddress=all,ReplaceTo=ALLNEW,Ossid=840,Rssid=-1)\n\n"
 				+ "[S841]\nCCBSSID: 841\nSenderReplacement: (PhonePrefix=86,SenderAddress=OLD1,ReplaceTo=NEW1,Ossid=841,Rssid=-1)\n\n"
 				+ "[S803]\nCCBSSID: 803\nSenderReplacement: (PhonePrefix=86,SenderAddress=OLD3,ReplaceTo=NEW3,Ossid=842,Rssid=803);(PhonePrefix=86,SenderAddress=OLD3,ReplaceTo=NEW3X,Ossid=-1,Rssid=803)\n\n"
-				+ "[S806]\nCCBSSID: 806\nSenderReplacement: (PhonePrefix=86,SenderAddress=OLD6,ReplaceTo=NEW6,Ossid=-1,Rssid=806)\n");
+				+ "[S806]\nCCBSSID: 806\nSenderReplacement: (PhonePrefix=86,SenderAddress=OLD6,ReplaceTo=NEW6,Ossid=-1,Rssid=806)\n\n"
+				+ S870);
 		conf("senderactiondir/809_sender_blacklist.cfg", "86:VBAD\n");
 		conf("senderactiondir/815_sender_blacklist.cfg", "86:VBAD\n");
 		conf("senderactiondir/816_sender_whitelist.cfg", "86:wl:VGOOD:x\n");
@@ -302,9 +374,155 @@ public class ReplacementIT extends CoreContentIT {
 				check(dd != null && "99OLD3".equals(dd.getSenderAddress()), "DR-01 sent as NEW3X; the DR: the customer's OLD3 back, SMSOptionAddOriPrefix4DRMO 99: " + (dd == null ? "none" : dd.getSenderAddress()));
 			} else check(false, "DR-01 not sent");
 
+			// ---- a random sender of the channel: SMSOptionReplaceOriPrefix4NewMT 149118,855%4&62%4|2000,66%4&62%4 ----
+			java.util.regex.Pattern r149 = java.util.regex.Pattern.compile("855\\d{4}|62\\d{4}"), r2000 = java.util.regex.Pattern.compile("66\\d{4}|62\\d{4}");
+			Set<String> seen = new TreeSet<String>();
+			boolean inRange = true;
+			for (int i = 0; i < 12; i++) {
+				g = sent(msg(854, "1491180" + i, N15, "hi"), 819);
+				String snd = g == null ? "none" : g.getSenderAddress();
+				inRange &= r149.matcher(snd).matches();
+				seen.add(snd);
+			}
+			check(inRange, "RP-01 sender 149118…: a number of 855xxxx or 62xxxx, 12 sends: " + seen);
+			check(seen.size() > 1, "RP-02 a new number each time (dynamic): " + seen.size() + " different of 12");
+			g = sent(msg(854, "2000123", N15, "hi"), 819);
+			check(g != null && r2000.matcher(g.getSenderAddress()).matches(), "RP-03 sender 2000…: 66xxxx or 62xxxx: " + (g == null ? "none" : g.getSenderAddress()));
+			g = sent(msg(854, "9999", N15, "hi"), 819);
+			check(g != null && "9999".equals(g.getSenderAddress()), "RP-04 a sender of neither prefix: unchanged: " + (g == null ? "none" : g.getSenderAddress()));
+			GmmsMessage ex = sent(msg(856, "ABC", N15, "hi"), 819);
+			check(ex != null && r149.matcher(ex.getSenderAddress()).matches(),
+					"RP-05 customer SMSOptionReplaceOriPrefix4NewMO all,149118, then the channel's random number: ABC -> 149118 -> " + (ex == null ? "none" : ex.getSenderAddress()));
+			if (ex != null) {
+				CoreDrBizIT.accept(ex);
+				CoreDrBizIT.vendorDr(ex, GmmsStatus.DELIVERED);
+				GmmsMessage exd = dr(856, ex.getMsgID(), 6000);
+				check(exd != null && "ABC".equals(exd.getSenderAddress()), "RP-06 the customer's DR: its own ABC: " + (exd == null ? "none" : exd.getSenderAddress()));
+			}
+			GmmsMessage lr6 = msg(855, "149118", N15, "z".repeat(150));
+			q.produceSubmitMessage(lr6);
+			final String lrid = lr6.getMsgID();
+			waitFor(() -> inStreams("stream:mt:routed:831:*", lrid).size() >= 3, 6000);
+			List<GmmsMessage> lrp = inStreams("stream:mt:routed:831:*", lrid);
+			Set<String> lrs = new TreeSet<String>();
+			for (GmmsMessage p : lrp) lrs.add(p.getSenderAddress());
+			check(lrp.size() == 3 && lrs.size() == 1 && r149.matcher(lrs.iterator().next()).matches(),
+					"RP-07 long SMS of 150 characters, the channel splits by 70: 3 parts, one random number for all: " + lrp.size() + " parts " + lrs);
+
+			String ref = "R" + (System.currentTimeMillis() % 100000);
+			List<String> segIds = new ArrayList<String>();
+			for (int i = 1; i <= 3; i++) {
+				GmmsMessage sg = msg(855, "149118", N13, "s" + i + "x".repeat(58));
+				sg.setSarMsgRefNum(ref);
+				sg.setSarTotalSegments(3);
+				sg.setSarSegmentSeqNum(i);
+				segIds.add(sg.getMsgID());
+				q.produceSubmitMessage(sg);
+			}
+			waitFor(() -> { int n = 0; for (String k : jedis.keys("stream:mt:routed:831:*")) for (redis.clients.jedis.resps.StreamEntry e : jedis.xrange(k, (redis.clients.jedis.StreamEntryID) null, (redis.clients.jedis.StreamEntryID) null)) { GmmsMessage m = com.king.redis.SerializableHandler.convertRedisMssage2GmmsMessage(e.getFields().get("body")); if (m != null && N13.equals(m.getRecipientAddress()) && m.getTextContent() != null && m.getTextContent().contains("x")) n++; } return n >= 3; }, 8000);
+			Set<String> sgs = new TreeSet<String>();
+			int sgParts = 0;
+			for (String k : jedis.keys("stream:mt:routed:831:*"))
+				for (redis.clients.jedis.resps.StreamEntry e : jedis.xrange(k, (redis.clients.jedis.StreamEntryID) null, (redis.clients.jedis.StreamEntryID) null)) {
+					GmmsMessage m = com.king.redis.SerializableHandler.convertRedisMssage2GmmsMessage(e.getFields().get("body"));
+					if (m != null && N13.equals(m.getRecipientAddress())) { sgParts++; sgs.add(m.getSenderAddress()); }
+				}
+			check(sgParts == 3 && sgs.size() == 1 && r149.matcher(sgs.iterator().next()).matches(),
+					"RP-08 3 segments from the customer, put together (180 characters) and split by 70 again: 3 parts, one random number: " + sgParts + " parts " + sgs);
+
+			// ---- a part already split, retried from RMQ: sent as it was the first time ----
+			partRetry("PR-01", msg(857, "149118", N15, "foo " + "v".repeat(70) + " foo end"), 2, true);
+			partRetry("PR-02", msg(858, "149118", N15, "otp 1357"), 2, false);
+
+			// ---- Foreword of the channel: in front of the text sent to it ----
+			GmmsMessage fw = sent(msg(862, "S", N15, "abc"), 833);
+			check(is(fw, "MKTPT:2034:abc"), "FW-01 Foreword: MKTPT:2034: on V833: " + text(fw));
+			if (fw != null) {
+				fail(fw, GmmsStatus.COMMUNICATION_ERROR);
+				GmmsMessage f2 = out(834, fw.getMsgID(), 1);
+				check(is(f2, "FW2:abc"), "FW-02 failed, backup channel V834 (Foreword FW2:): its own Foreword on the customer's text: " + text(f2));
+			}
+			GmmsMessage fr = sent(msg(863, "S", N15, "abc"), 833);
+			if (fr != null) {
+				fail(fr, GmmsStatus.COMMUNICATION_ERROR);
+				sqlSeen("INSERT", "RMQ", fr.getMsgID(), 1);
+				q.produceMqmSubmitMessage(fromRmq(fr, 1));
+				GmmsMessage f3 = out(833, fr.getMsgID(), 2);
+				check(is(f3, "MKTPT:2034:abc"), "FW-03 retried from RMQ on V833: the Foreword once, as the first time: " + text(f3));
+			}
+			GmmsMessage fl = msg(864, "S", N15, "w".repeat(150));
+			q.produceSubmitMessage(fl);
+			final String flid = fl.getMsgID();
+			waitFor(() -> inStreams("stream:mt:routed:835:*", flid).size() >= 3, 8000);
+			StringBuilder whole = new StringBuilder(); int fwParts = 0;
+			for (GmmsMessage p : inStreams("stream:mt:routed:835:*", flid)) { whole.append(p.getTextContent()); if (p.getTextContent().startsWith("MKTPT")) fwParts++; }
+			check(whole.toString().equals("MKTPT:2034:" + "w".repeat(150)) && fwParts == 1,
+					"FW-04 a long text: the Foreword once in front of the whole text, then split: " + whole.length() + " characters, parts starting with it " + fwParts);
+
+			// ---- vendorTemplateReplacement.cfg: the channel's template on the customer's text ----
+			g = sent(msg(869, "S", N15, "otp 1234"), 839);
+			check(is(g, "your code is 1234 ok"), "VT-01 86, SenderAddress=all, Ossid=-1: template T1: " + text(g));
+			g = sent(msg(869, "SNDX", N13, "otp 1234"), 839);
+			check(is(g, "T86 1234"), "VT-02 8613 and sender SNDX: the 8613 rule, T86: " + text(g));
+			g = sent(msg(869, "OTHER", N13, "otp 1234"), 839);
+			check(is(g, "your code is 1234 ok"), "VT-03 8613, another sender: not the 8613 rule, the 86 rule (T1): " + text(g));
+			g = sent(msg(868, "S", HK, "otp 1234"), 839);
+			check(is(g, "sender tpl 1234") && g != null && "TPLSENDER".equals(g.getSenderAddress()),
+					"VT-04 852 rule with Ossid=868, from R868: T2, its Sender: " + show(g));
+			g = sent(msg(869, "S", HK, "otp 1234"), 839);
+			check(is(g, "otp 1234"), "VT-05 852 from R869 (the rule is for 868 only): not replaced: " + text(g));
+			GmmsMessage vn = msg(869, "S", N15, "hello");
+			q.produceSubmitMessage(vn);
+			String vd = drOf(869, vn.getMsgID());
+			check(out(839, vn.getMsgID(), 1) == null && String.valueOf(GmmsStatus.REJECT_TEMPLATE_ERROR.getCode()).equals(vd),
+					"VT-06 no code in the text: not sent, DR " + vd);
+			// vendorContentRP -a: RELOAD_VENDOR_REPLACE
+			conf("vendorTemplateReplacement.cfg", "[VT839]\nCCBSSID: 839\nContentReplacement: (PhonePrefix=86,TemplateId=T2,SenderAddress=all,Ossid=-1,Rssid=839)\n");
+			jedis.publish("channel:gmms:control", "RELOAD_VENDOR_REPLACE");
+			Thread.sleep(1500);
+			g = sent(msg(869, "S", N15, "otp 1234"), 839);
+			check(is(g, "sender tpl 1234"), "VT-07 the file changed (86: T2), RELOAD_VENDOR_REPLACE: the new template: " + text(g));
+			g = sent(msg(869, "SNDX", N13, "otp 1234"), 839);
+			check(is(g, "sender tpl 1234"), "VT-08 the 8613 rule removed by the reload: the 86 rule: " + text(g));
+			java.nio.file.Files.deleteIfExists(java.nio.file.Paths.get(home + "conf/vendorTemplateReplacement.cfg"));
+			jedis.publish("channel:gmms:control", "RELOAD_VENDOR_REPLACE");
+			Thread.sleep(1500);
+			g = sent(msg(869, "S", N15, "otp 1234"), 839);
+			check(is(g, "sender tpl 1234"), "VT-10 the file cannot be read (deleted), RELOAD_VENDOR_REPLACE: the rules in use kept: " + text(g));
+			conf("vendorTemplateReplacement.cfg", "");
+			jedis.publish("channel:gmms:control", "RELOAD_VENDOR_REPLACE");
+			Thread.sleep(1500);
+			g = sent(msg(869, "S", N15, "otp 1234"), 839);
+			check(is(g, "otp 1234"), "VT-09 every rule removed from the file, RELOAD_VENDOR_REPLACE: not replaced any more: " + text(g));
+
 			// ---- $1 still a group reference ----
 			g = sent(msg(852, "S", N15, "call 1234567 now"), 801);
 			check(is(g, "call 123**** now"), "CR-08b ([0-9]{3})[0-9]{4}:$1****: the group reference works: " + text(g));
+
+			// ---- senderReplacement.cfg: back to a shorter prefix; RELOAD_PHONE_PREFIX (senderReplacement -a); last: it rewrites the file ----
+			g = sent(msg(870, "OLD8", N13, "hi"), 801);
+			check(g != null && "NEW8".equals(g.getSenderAddress()), "SR-07 8613, OLD8: the 8613 rule: " + (g == null ? "none" : g.getSenderAddress()));
+			g = sent(msg(870, "OLD7", N13, "hi"), 801);
+			check(g != null && "NEW7".equals(g.getSenderAddress()), "SR-08 8613, OLD7 (only the 86 rule has it): back to 86: " + (g == null ? "none" : g.getSenderAddress()));
+			conf("senderReplacement.cfg", "[S870]\nCCBSSID: 870\nSenderReplacement: (PhonePrefix=86,SenderAddress=OLD7,ReplaceTo=NEW7B,Ossid=870,Rssid=-1)\n");
+			jedis.publish("channel:gmms:control", "RELOAD_PHONE_PREFIX");
+			Thread.sleep(1500);
+			g = sent(msg(870, "OLD7", N15, "hi"), 801);
+			check(g != null && "NEW7B".equals(g.getSenderAddress()), "SR-09 the file changed (OLD7 -> NEW7B), RELOAD_PHONE_PREFIX: " + (g == null ? "none" : g.getSenderAddress()));
+			g = sent(msg(870, "OLD8", N13, "hi"), 801);
+			check(g != null && "OLD8".equals(g.getSenderAddress()), "SR-10 the 8613 rule removed by the reload: not replaced: " + (g == null ? "none" : g.getSenderAddress()));
+			g = sent(msg(840, "OLD1", N15, "hi"), 801);
+			check(g != null && "OLD1".equals(g.getSenderAddress()), "SR-11 block S840 removed from the file: R840 not replaced any more: " + (g == null ? "none" : g.getSenderAddress()));
+			java.nio.file.Files.deleteIfExists(java.nio.file.Paths.get(home + "conf/senderReplacement.cfg"));
+			jedis.publish("channel:gmms:control", "RELOAD_PHONE_PREFIX");
+			Thread.sleep(1500);
+			g = sent(msg(870, "OLD7", N15, "hi"), 801);
+			check(g != null && "NEW7B".equals(g.getSenderAddress()), "SR-12 the file cannot be read (deleted): the rules in use kept: " + (g == null ? "none" : g.getSenderAddress()));
+			conf("senderReplacement.cfg", "");
+			jedis.publish("channel:gmms:control", "RELOAD_PHONE_PREFIX");
+			Thread.sleep(1500);
+			g = sent(msg(870, "OLD7", N15, "hi"), 801);
+			check(g != null && "OLD7".equals(g.getSenderAddress()), "SR-13 every rule removed from the file: not replaced any more: " + (g == null ? "none" : g.getSenderAddress()));
 		} catch (Throwable t) { t.printStackTrace(System.out); failures++; }
 		exit();
 	}

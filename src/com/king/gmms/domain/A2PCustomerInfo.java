@@ -417,6 +417,8 @@ public abstract class A2PCustomerInfo {
 	private SslConfiguration sslConfiguration = null;
 	
 	private Cache<Object, Object> reicipientCache  = null;
+	/** SMSOptionRecipientContinueFilterExpiredTime: how long a recipient sent to a blackhole channel does not go to one again */
+	protected int recipientContinueFilterSeconds = 300;
 	private Cache<Object, Object> reicipienSecondRoutingtCache  = null;
 	protected boolean smsOptionRecipientNotContinueFilter = false;
 	protected boolean smsOptionNeedSupportSecondRouting = false;
@@ -1884,7 +1886,8 @@ public abstract class A2PCustomerInfo {
 		this.smsOptionRecipientNotContinueFilter = cfg.getBool("SMSOptionCheckRecipientNotContinueFilter", false);
 		if(smsOptionRecipientNotContinueFilter){
 			int recipientExpireTime = cfg.getInt("SMSOptionRecipientContinueFilterExpiredTime", 300);
-			reicipientCache = CacheBuilder.newBuilder().expireAfterWrite(recipientExpireTime,TimeUnit.SECONDS).build();
+			recipientContinueFilterSeconds = recipientExpireTime > 0 ? recipientExpireTime : 300;
+			reicipientCache = CacheBuilder.newBuilder().expireAfterWrite(recipientContinueFilterSeconds,TimeUnit.SECONDS).build();
 		}
 		
 		this.smsOptionNeedSupportSecondRouting = cfg.getBool("smsOptionNeedSupportSecondRouting", false);
@@ -3619,6 +3622,10 @@ public abstract class A2PCustomerInfo {
 				smsOptionRecipientMaxSendCountIn24HByCountry);
 	}
 
+	public int getRecipientContinueFilterSeconds() {
+		return recipientContinueFilterSeconds;
+	}
+
 	public Cache<Object, Object> getReicipientCache() {
 		return reicipientCache;
 	}
@@ -3678,35 +3685,30 @@ public abstract class A2PCustomerInfo {
 		this.smsOptionWrMonitorCDR = smsOptionWrMonitorCDR;
 	}
 
+	/**
+	 * SMSSpecialSupportContentLengthByCountry: the content length in bytes (in its own charset) against the ranges of the
+	 * longest prefix of the recipient configured; denied only in a range set to deny.
+	 */
 	public boolean isRSupportContentLenghtAllow(GmmsMessage msg) {
 		try {
-			if(smsRSupportLenghtCheck==null||smsRSupportLenghtCheck.isEmpty()) {
-		    	return true;
-		    }
-		    for(Map.Entry<String,TreeRangeMap<Integer,String>> entry: smsRSupportLenghtCheck.entrySet()) {
-		    	String prefix = entry.getKey();
-		    	TreeRangeMap<Integer,String> treeMap = entry.getValue();
-		    	if(msg.getRecipientAddress().startsWith(prefix)) {
-		    		int len = msg.getTextContent().getBytes(msg.getContentType()).length;
-					/*
-					 * if("ASCII".equalsIgnoreCase(msg.getContentType())) { String txt =
-					 * msg.getTextContent().replace("[", ""); txt = txt.replace("]", ""); txt =
-					 * txt.replace("]", ""); if() {
-					 * 
-					 * } }
-					 */		    		
-		    		String action = treeMap.get(len);
-		    		if("Deny".equalsIgnoreCase(action)) {
-		    			return false;
-		    		}else {
-		    			return true;
-		    		} 
-		    	}
-		    }
+			if (smsRSupportLenghtCheck == null || smsRSupportLenghtCheck.isEmpty()) {
+				return true;
+			}
+			String recipient = msg.getRecipientAddress();
+			String prefix = null;
+			for (String p : smsRSupportLenghtCheck.keySet()) {
+				if (recipient.startsWith(p) && (prefix == null || p.length() > prefix.length())) {
+					prefix = p;
+				}
+			}
+			if (prefix == null) {
+				return true;
+			}
+			int len = msg.getTextContent().getBytes(msg.getContentType()).length;
+			return !"Deny".equalsIgnoreCase(smsRSupportLenghtCheck.get(prefix).get(len));
 		} catch (Exception e) {
 			log.error("check the special content len failed", e);
 		}
-	    
 		return true;
 	}
 

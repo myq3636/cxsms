@@ -147,11 +147,9 @@ public class IOSMSDispatcher extends MessageDispatcher {
 		boolean bySecond = msg.getRoutingRule() != null && msg.getRoutingRule().startsWith("second|");
 		A2PCustomerInfo rCustomer = GmmsUtility.getInstance().getCustomerManager().getCustomerBySSID(msg.getRSsID());
 		
-		if(rCustomer!=null && "blackhole".equalsIgnoreCase(rCustomer.getRole()) 
-				&&oCustomer!=null 
-				&&oCustomer.isSmsOptionRecipientNotContinueFilter() 
-				&& oCustomer.getReicipientCache()!=null ){
-			oCustomer.getReicipientCache().put(msg.getRecipientAddress(), "true");
+		if (rCustomer != null && "blackhole".equalsIgnoreCase(rCustomer.getRole())) {
+			// SMSOptionCheckRecipientNotContinueFilter: not to a blackhole again for a while, on every Core
+			GmmsUtility.getInstance().getCustomerManager().markRecipientBlackholed(oCustomer, msg.getRecipientAddress());
 		}
 		
 		if(!bySecond && oCustomer.isSmsOptionNeedSupportSecondRouting()

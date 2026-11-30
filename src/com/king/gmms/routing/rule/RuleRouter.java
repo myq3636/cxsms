@@ -142,6 +142,10 @@ public final class RuleRouter {
 				boolean first = ctm.routeToFirstChannel(msg.getOSsID(), msg);
 				// a recipient on the routing whitelist: the first channel that is not a blackhole (as before)
 				int ruleRssid = rule.relay.pick(msg.getOSsID(), first ? s -> !ctm.isBlackhole(s) : null, first);
+				if (first && ruleRssid == 0) {
+					// every channel of the Relay is a blackhole (Relay=BH): picked as usual, as before
+					ruleRssid = rule.relay.pick(msg.getOSsID(), null, false);
+				}
 				int rssid = ruleRssid > 0 ? ctm.replacedChannel(msg, ruleRssid) : ruleRssid;
 				String bad = unusable(rssid, msg);
 				if (bad != null) {
@@ -215,6 +219,10 @@ public final class RuleRouter {
 					String group = (String) hit[1];
 					int ruleRssid = rule.relay.pick(msg.getOSsID(),
 							s -> s <= 0 || !skip.contains(ctm.replacedChannel(msg, s)) && !(first && ctm.isBlackhole(s)), first);
+					if (first && ruleRssid == 0) {
+						// no channel left but blackholes: picked among them as usual, as before
+						ruleRssid = rule.relay.pick(msg.getOSsID(), s -> s <= 0 || !skip.contains(ctm.replacedChannel(msg, s)), false);
+					}
 					if (ruleRssid == 0) {
 						if (log.isDebugEnabled()) {
 							log.debug(msg, "[MT-REROUTE] {} backup{} {}: every channel already used, level not matched", set.name, level, rule.source);

@@ -78,6 +78,7 @@ FunctionSyncIT it.FunctionSyncIT it
 CoreRetryIT it.CoreRetryIT it-multi
 CoreDrBizIT it.CoreDrBizIT it-multi
 FakeDrIT it.FakeDrIT it
+StatisticCountIT it.StatisticCountIT it
 CoreContentIT it.CoreContentIT it-multi
 ReplacementIT it.ReplacementIT it
 CoreFailoverIT it.CoreFailoverIT it-multicore

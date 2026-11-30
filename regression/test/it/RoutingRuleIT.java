@@ -100,6 +100,11 @@ public class RoutingRuleIT extends CoreRetryIT {
 		cm.append(cust("C955", 955, "")).append(cust("C956", 956, "")).append(cust("C957", 957, "SMSOptionMaxReroute: 1\n"));
 		cm.append(cust("C958", 958, "")).append(cust("C959", 959, ""));
 		cm.append(cust("C961", 961, "")).append(cust("C962", 962, "")).append(cust("C963", 963, ""));
+		// SMSSpecialSupportContentLengthByCountry: overlapping prefixes (the longest decides), a backup channel with its own limit, several ranges
+		cm.append(cust("V925", 925, retry + "SMSSpecialSupportContentLengthByCountry: (prefix=86,value=50::deny);(prefix=8613,value=100::deny);(prefix=8618,value=100::deny)\n"));
+		cm.append(cust("V926", 926, retry + "SMSSpecialSupportContentLengthByCountry: (prefix=86,value=100::deny)\n"));
+		cm.append(cust("V927", 927, retry + "SMSSpecialSupportContentLengthByCountry: (prefix=86,value=0:10:allow|11:20:deny|21::allow)\n"));
+		cm.append(cust("C964", 964, "")).append(cust("C965", 965, "")).append(cust("C966", 966, "")).append(cust("C967", 967, ""));
 		appendCm(cm.toString());
 		route("C951", 951, "A2PMainRouting: (Priority=1,PhonePrefix=7,Relay=V901);(Priority=2,PhonePrefix=77,Sender=BANK,Relay=V902);(Priority=5,PhonePrefix=77,Relay=V903)"
 				+ ";(Priority=9,PhonePrefix=all,Relay=V909);(Priority=10,PhonePrefix=86,ExcludeSender=BANK;OTP,Relay=V904);(Priority=20,PhonePrefix=86,Relay=V905)"
@@ -123,6 +128,11 @@ public class RoutingRuleIT extends CoreRetryIT {
 		route("C962", 962, "A2PMainRouting: (Priority=10,PhonePrefix=86,Relay=V999)", "A2PBackupRouting: (Priority=10,PhonePrefix=86,Relay=V919)");
 		route("C963", 963, "A2PMainRouting: (Priority=10,PhonePrefix=86,Relay=V911)", "A2PBackupRouting: (Priority=10,PhonePrefix=852,Relay=V919)",
 				"A2PRoutingRelay: (PhonePrefix=86,Relay=V901)");
+		route("C964", 964, "A2PMainRouting: (Priority=10,PhonePrefix=86,Relay=V918)");
+		route("C965", 965, "A2PMainRouting: (Priority=10,PhonePrefix=86,Relay=V918)", "A2PBackupRouting: (Priority=10,PhonePrefix=86,Relay=V926)",
+				"A2PBackup2Routing: (Priority=10,PhonePrefix=86,Relay=V919)");
+		route("C966", 966, "A2PMainRouting: (Priority=10,PhonePrefix=86,Relay=V925)", "A2PBackupRouting: (Priority=10,PhonePrefix=86,Relay=V919)");
+		route("C967", 967, "A2PMainRouting: (Priority=10,PhonePrefix=86,Relay=V927)", "A2PBackupRouting: (Priority=10,PhonePrefix=86,Relay=V919)");
 		conf("vendorRoutingReplacement.cfg", "86:958:921:922\n");
 		Path cfg = Paths.get(home + "Gmms/GmmsConfig.properties");
 		Files.write(cfg, (new String(Files.readAllBytes(cfg), "UTF-8") + "\nAsyncSqlWriterEnable=false\nDB.RoutingLevelColumn=true\n").getBytes("UTF-8"));
@@ -175,6 +185,27 @@ public class RoutingRuleIT extends CoreRetryIT {
 			o = send(longOne); check(o.routedTo(919), "RR-I02b content too long for the main channel: backup 1 at routing time: " + o);
 			List<GmmsMessage> lo = inStreams("stream:mt:routed:919:*", o.id);
 			check(!lo.isEmpty() && lo.get(0).getRoutingLevel() == 1, "RR-I02c it is at backup level 1: " + (lo.isEmpty() ? "" : lo.get(0).getRoutingLevel()));
+			String b40 = "x".repeat(40), b60 = "x".repeat(60), b80 = "x".repeat(80), b120 = "x".repeat(120);
+			o = send(964, "OTP", DST, b60); check(o.rssid == -1 && o.dr != null, "RR-I02d too long for the main channel, no backup route: not routed, a DR to the customer: " + o);
+			o = send(965, "OTP", DST, b60); check(o.routedTo(926), "RR-I02e 60 bytes: over the main V918 (50), within backup 1 V926 (100): V926: " + o);
+			o = send(965, "OTP", DST, b120);
+			List<GmmsMessage> l2 = inStreams("stream:mt:routed:919:*", o.id);
+			check(o.routedTo(919) && !l2.isEmpty() && l2.get(0).getRoutingLevel() == 2,
+					"RR-I02f 120 bytes: over V918 (50) and backup 1 V926 (100): backup 2 V919, level 2: " + o + " level=" + (l2.isEmpty() ? "" : l2.get(0).getRoutingLevel()));
+			GmmsMessage u = msg(961, "OTP", DST, "\u4f60".repeat(30)); u.setContentType(GmmsMessage.AIC_CS_UCS2);
+			o = send(u); check(o.routedTo(919), "RR-I02g UCS2, 30 characters = 60 bytes, over V918's 50: backup: " + o);
+			u = msg(961, "OTP", DST, "\u4f60".repeat(20)); u.setContentType(GmmsMessage.AIC_CS_UCS2);
+			o = send(u); check(o.routedTo(918), "RR-I02h UCS2, 20 characters = 40 bytes: main: " + o);
+			o = send(966, "OTP", "8613800000001", b80); check(o.routedTo(925), "RR-I02i 86 (50) and 8613 (100) on one channel, 8613 number, 80 bytes: 8613 decides, allowed: " + o);
+			o = send(966, "OTP", "8613800000001", b120); check(o.routedTo(919), "RR-I02j 8613 number, 120 bytes: denied by 8613, backup: " + o);
+			o = send(966, "OTP", "8620000000000", b80); check(o.routedTo(919), "RR-I02k 8620 number, 80 bytes: only 86 matches (50), backup: " + o);
+			o = send(966, "OTP", "8618000000001", b80);
+			check(o.routedTo(925), "RR-I02q 8618 number, 80 bytes: 8618 (100) decides, not 86 (50; in the HashMap 86 comes before 8618, so the old check took 86): " + o);
+			o = send(966, "OTP", "8620000000000", b40); check(o.routedTo(925), "RR-I02l 8620 number, 40 bytes: allowed: " + o);
+			o = send(967, "OTP", DST, "x".repeat(8)); check(o.routedTo(927), "RR-I02m ranges 0:10 allow|11:20 deny|21: allow, 8 bytes: allowed: " + o);
+			o = send(967, "OTP", DST, "x".repeat(15)); check(o.routedTo(919), "RR-I02n 15 bytes: in 11:20 deny, backup: " + o);
+			o = send(967, "OTP", DST, "x".repeat(20)); check(o.routedTo(919), "RR-I02o 20 bytes: the bound of 11:20 is in it: backup: " + o);
+			o = send(967, "OTP", DST, "x".repeat(25)); check(o.routedTo(927), "RR-I02p 25 bytes: 21: allow: " + o);
 			o = send(962, "OTP", DST, "x"); check(o.routedTo(919), "RR-I01b main rule to a channel not in cm.cfg: backup 1: " + o);
 			o = send(963, "OTP", "85212345678", "x"); check(o.routedTo(919), "RR-I06b no main rule for 852: backup 1: " + o);
 			o = send(952, "OTP", DST, "x"); check(o.routedTo(910), "RR-D-default no own file: default route of the service type: " + o);

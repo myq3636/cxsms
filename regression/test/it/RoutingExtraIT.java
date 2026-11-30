@@ -61,6 +61,16 @@ public class RoutingExtraIT extends CoreRetryIT {
 		StringBuilder cm = new StringBuilder();
 		for (int s = 931; s <= 954; s++) cm.append(cust("V" + s, s, s == 931 ? "SMSOptionSubmitRetryCode: 2500\nSMSOptionMTRetryPolicy: 1S,1S\n" : s == 950 ? window() : ""));
 		cm.append(cust("BH", 490, "Role: blackhole\n"));
+		cm.append(cust("V955", 955, ""));
+		String notContinue = "SMSOptionCheckRecipientNotContinueFilter: yes\nSMSOptionRecipientContinueFilterExpiredTime: 3\n";
+		cm.append(cust("C985", 985, notContinue));
+		cm.append(cust("C986", 986, ""));
+		cm.append(cust("C987", 987, notContinue));
+		cm.append(cust("C988", 988, "SMSOptionCheckRecipientNotContinueFilter: yes\n"));
+		route("C985", 985, "A2PMainRouting: (Priority=30,PhonePrefix=86,Relay=BH:100,V955:0)");
+		route("C986", 986, "A2PMainRouting: (Priority=30,PhonePrefix=86,Relay=BH:100,V955:0)");
+		route("C987", 987, "A2PMainRouting: (Priority=30,PhonePrefix=86,Relay=BH)");
+		route("C988", 988, "A2PMainRouting: (Priority=30,PhonePrefix=86,Relay=BH:100,V955:0)");
 		String enumOn = "SMSOptionEnumQueryRecPrefix: 86\nSMSOptionEnumRoutingURL: " + URL + "\n";
 		cm.append(cust("C970", 970, ""));
 		cm.append(cust("C971", 971, enumOn));
@@ -263,6 +273,44 @@ public class RoutingExtraIT extends CoreRetryIT {
 			}
 			double ratio = (400 - sent) / 400.0;
 			check(ratio >= 0.22 && ratio <= 0.38, "BH-05 BlackholePercent 30 over 400 MTs: " + String.format("%.1f%%", ratio * 100) + " blackholed (" + sent + " sent)");
+
+			// ---- SMSOptionCheckRecipientNotContinueFilter: a recipient sent to a blackhole channel does not go to one again for a while ----
+			String n1 = "8613800006001", n2 = "8613800006002";
+			Out c1 = send(985, "18667991226", n1, "nc");
+			check(blackholed(c1.id), "NC-01 Relay=BH:100,V955:0, first MT to the number: the blackhole channel BH: " + c1 + " " + outSubmitRssid(c1.id));
+			Out c2 = send(985, "18667991226", n1, "nc");
+			check(c2.routedTo(955), "NC-02 the same number within the time (3 s here): the first channel that is not a blackhole, V955: " + c2);
+			Out c3 = send(985, "18667991227", n1, "nc");
+			check(c3.routedTo(955), "NC-03 another sender, the same number: V955 too: " + c3);
+			Out c4 = send(985, "18667991226", n2, "nc");
+			check(blackholed(c4.id), "NC-04 another number: the blackhole: " + c4 + " " + outSubmitRssid(c4.id));
+			Thread.sleep(3500);
+			Out c5 = send(985, "18667991226", n1, "nc");
+			check(blackholed(c5.id), "NC-05 after the time: routed as usual, the blackhole again: " + c5 + " " + outSubmitRssid(c5.id));
+			Out c6 = send(985, "18667991226", n1, "nc");
+			check(c6.routedTo(955), "NC-06 and from then for the time again: V955: " + c6);
+			Out d1 = send(986, "18667991226", n1, "nc"), d2 = send(986, "18667991226", n1, "nc");
+			check(blackholed(d1.id) && blackholed(d2.id), "NC-07 a customer without the option: the blackhole both times: " + d1 + " " + d2);
+			Out e1 = send(988, "18667991226", "8613800006003", "nc"), e2 = send(988, "18667991226", "8613800006003", "nc");
+			check(blackholed(e1.id) && e2.routedTo(955), "NC-08 without SMSOptionRecipientContinueFilterExpiredTime (300 s by default): the second MT to V955: " + e1 + " " + e2);
+			// ---- shared by every Core (Redis notcontinue:{ossid}:{recipient}) ----
+			String n3 = "8613800006005";
+			Out g1 = send(985, "18667991226", n3, "nc");
+			long ttl = jedis.ttl("notcontinue:985:" + n3);
+			check(blackholed(g1.id) && ttl > 0 && ttl <= 3, "NC-10 blackholed: Redis notcontinue:985:" + n3 + " with the time of the option (3 s): TTL " + ttl);
+			com.king.gmms.domain.A2PCustomerInfo c985 = com.king.gmms.GmmsUtility.getInstance().getCustomerManager().getCustomerBySSID(985);
+			c985.getReicipientCache().invalidateAll();
+			Out g2 = send(985, "18667991226", n3, "nc");
+			check(g2.routedTo(955), "NC-11 this Core's own cache emptied (as on another Core, or after a restart): Redis has it, V955: " + g2);
+			String n4 = "8613800006006";
+			jedis.setex("notcontinue:985:" + n4, 3, "1");
+			Out g3 = send(985, "18667991226", n4, "nc");
+			check(g3.routedTo(955), "NC-12 another Core sent the number to the blackhole (its Redis key): the first MT here to V955: " + g3);
+			check(!jedis.exists("notcontinue:986:" + n1), "NC-13 a customer without the option writes no key");
+
+			Out f1 = send(987, "18667991226", "8613800006004", "nc"), f2 = send(987, "18667991226", "8613800006004", "nc");
+			System.out.println("INFO NC-09 Relay=BH only: " + f1 + " " + outSubmitRssid(f1.id) + " / " + f2 + " " + outSubmitRssid(f2.id));
+			check(blackholed(f1.id) && blackholed(f2.id), "NC-09 Relay=BH only (no other channel): the blackhole both times, as before: " + f2 + " " + outSubmitRssid(f2.id));
 		} catch (Throwable t) {
 			t.printStackTrace(System.out);
 			failures++;
@@ -278,6 +326,17 @@ public class RoutingExtraIT extends CoreRetryIT {
 		f.setTimeZone(TimeZone.getTimeZone("GMT"));
 		long now = System.currentTimeMillis();
 		return "SMSOptionDeliveryStartTime: " + f.format(new Date(now + 2 * 3600000L)) + "\nSMSOptionDeliveryEndTime: " + f.format(new Date(now + 3 * 3600000L)) + "\n";
+	}
+
+	/** the rssid of the OUT_SUBMIT CDR line of an MT, as logged */
+	static String outSubmitRssid(String id) throws Exception {
+		waitFor(() -> logLine(id, "[CDR] type=OUT_SUBMIT") != null, 3000);
+		String l = logLine(id, "[CDR] type=OUT_SUBMIT");
+		return l == null ? "out=none" : "out=" + l.replaceAll(".*status=(-?\\d+).*rssid=(-?\\d+).*", "$1/rssid $2");
+	}
+	/** sent to the blackhole channel BH (490): not in a channel's stream, its OUT_SUBMIT CDR with rssid 490 */
+	static boolean blackholed(String id) throws Exception {
+		return outSubmitRssid(id).endsWith("rssid 490");
 	}
 
 	/** the MTs to this recipient in the streams of the pattern, as read back from Redis */

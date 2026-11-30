@@ -491,6 +491,7 @@ public class RedisClient {
 
 	public boolean addStock(String key, long timemark, long num) { return stateRedis.addStock(key, timemark, num); }
 	public Long stock(String key, int num) { return stateRedis.stock(key, num); }
+	public Long stockAll(List<String> keys, int num) { return stateRedis.stockAll(keys, num); }
 	public Set<String> smembers(String key) { return stateRedis.smembers(key); }
 	public boolean sadd(String key, List<String> values) { return stateRedis.sadd(key, values); }
 	public boolean sadd(String key, String value) { return stateRedis.sadd(key, value); }

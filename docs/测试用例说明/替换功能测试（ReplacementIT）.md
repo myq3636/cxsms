@@ -1,6 +1,6 @@
 # 替换功能测试（ReplacementIT）
 
-> 日期：2026-11-27。用例代码：`regression/test/it/ReplacementIT.java`，56 项，在 `regression/suites.txt`（it 模式，排在 CoreContentIT 后面）。
+> 日期：2026-11-27。用例代码：`regression/test/it/ReplacementIT.java`，76 项，在 `regression/suites.txt`（it 模式，排在 CoreContentIT 后面）。
 > 测发往通道之前的内容、地址处理：内容替换 `SMSOptionContentReplacementPolicy`、模板替换 `ReplaceContentByTemplate`、发送方长度控制 `SMSOptionOriNumberLenControl`、发送方替换（`senderReplacement.cfg` 的 `SenderReplacement`，客户侧和通道侧）、`…Prefix4NewMT` / `…Prefix4DRMO`、通道的发送方 / 接收号码 / 内容名单，以及改道、重发时不叠加。
 > 设计和修复说明见《通道外发处理恢复与替换缺陷修复设计》。第一版（2026-11-27 上午）测出 13 项失败，修复后全部通过；第一版的结果见第 5 节。
 
@@ -52,6 +52,9 @@ cat regression/.work/results/ReplacementIT.txt
 | V816 | — |
 | V817 | retry，`SMSOptionAddOriPrefix4NewMT: 11` |
 | V818 | `SMSOptionAddOriPrefix4NewMT: 22` |
+| V819 | `SMSOptionReplaceOriPrefix4NewMT: 149118,855%4&62%4\|2000,66%4&62%4`（随机发送方） |
+| V831 | 同 V819，加 `ChlMsgSplit: yes`、`SMSOptionAsciiMsgSplitLen: 70`、`MsgSplitLen: 70` |
+| V832 | 同 V831，再加 retry |
 
 客户：
 
@@ -66,7 +69,9 @@ cat regression/.work/results/ReplacementIT.txt
 | R826 | `SMSOptionTemplateCodeRegex: [A-Z]{2}[0-9]{4}` |
 | R840 | `SMSOptionAdvancedSenderReplacement: true` |
 | R850 | `SMSOptionAddOriPrefix4DRMO: 99` |
-| 其余（R820～R830、R841、R842、R845～R849、R853） | — |
+| R856 | `SMSOptionReplaceOriPrefix4NewMO: all, 149118` |
+| R857 | `…(prefix=all,value=foo:foofoo)` |
+| 其余（R820～R830、R841、R842、R845～R849、R853～R855、R858） | — |
 
 （`…` 是 `SMSOptionContentReplacementPolicy: `。）
 
@@ -90,6 +95,10 @@ cat regression/.work/results/ReplacementIT.txt
 | R845 / R846 / R847 / R848 / R853 | `86 →` V805 / V806 / V809 / V816 / V815 |
 | R849 | 主 `86 → V817`，备份 `86 → V818` |
 | R851 | `86 → V817` |
+| R854、R856 | `86 → V819` |
+| R855 | `86 → V831` |
+| R857 | `86 → V832` |
+| R858 | `86 → V832`，`ReplaceContentByTemplate=TL` |
 
 ### 3.3 文件
 
@@ -116,6 +125,9 @@ English: T8613 $shortcode$
 
 [T5]
 UNICODE: 只有中文$shortcode$
+
+[TL]
+English: your code is $shortcode$, wwww…（90 个 w）
 ```
 
 `conf/senderReplacement.cfg`：
@@ -206,7 +218,52 @@ SenderReplacement: (PhonePrefix=86,SenderAddress=OLD6,ReplaceTo=NEW6,Ossid=-1,Rs
 | PX-01 | V805：`AddOriPrefix4NewMT 00`、`RemoveRecPrefix4NewMT 86` | 发送方 `0012345`，接收号码 `15912345678` |
 | LS-01 | 150 字符发往 V806（按 70 拆，通道侧 OLD6 → NEW6） | 3 段，每段发送方 NEW6 |
 
-### 4.5 通道的名单
+前缀退回和重新加载（R870，块 S870：86 的 OLD7 → NEW7，8613 的 OLD8 → NEW8；放在最后，因为要改写文件）：
+
+| ID | 情况 | 预期 / 实测 |
+|---|---|---|
+| SR-07 | 8613…，OLD8 | 8613 的规则：NEW8 |
+| SR-08 | 8613…，OLD7（只有 86 有这个发送方） | 退回 86：NEW7。2026-12-01 之前不替换（只再看 `all`），已修复 |
+| SR-09 | 文件改成 86 的 OLD7 → NEW7B，`RELOAD_PHONE_PREFIX`（`senderReplacement -a`） | NEW7B |
+| SR-10 | 8613 的规则被删掉 | OLD8 不替换 |
+| SR-11 | 块 S840 被删掉 | R840 的 OLD1 不替换 |
+| SR-12 | 删除文件后重新加载 | 保留在用的规则：NEW7B |
+| SR-13 | 文件清空后重新加载 | 不替换 |
+
+### 4.5 通道的随机发送方（`…Prefix4NewMT` 的号段随机）
+
+V819 / V831：`SMSOptionReplaceOriPrefix4NewMT: 149118,855%4&62%4|2000,66%4&62%4`。发送方以 149118 开头时，从 8550000～8559999、620000～629999 里随机取一个（`855%4` 是 855 后随机 4 位，`&` 分隔号段）；以 2000 开头时，从 660000～669999、620000～629999 里取；`|` 分隔前缀。
+
+| ID | 情况 | 预期 / 实测 |
+|---|---|---|
+| RP-01 | R854 发 12 条，发送方 `1491180…` | 都是 855xxxx 或 62xxxx（实测 620665、8550403 等） |
+| RP-02 | 同上 | 每次重新取（12 条 12 个不同的号） |
+| RP-03 | 发送方 `2000123` | 66xxxx 或 62xxxx（667865） |
+| RP-04 | 发送方 `9999`（两个前缀都不是） | 不变 |
+| RP-05 | 客户 R856 `SMSOptionReplaceOriPrefix4NewMO: all, 149118`，发送方 ABC | 入向换成 149118，再由通道随机：8559860 |
+| RP-06 | RP-05 那条的供应商 DR | 客户收到的 DR 发送方是客户自己的 ABC |
+| RP-07 | R855 发 150 字符的一条，V831 按 70 拆 | 3 段，同一个随机号（8557045） |
+| RP-08 | R855 自己分 3 段发（各 60 字符），Core 合并成 180 字符后 V831 按 70 拆 | 3 段，同一个随机号（8550082） |
+
+长短信各段相同，是因为 Core 先合并、再在拆分前做一次通道处理。整条消息改走备份通道或从 RMQ 整条重发时会重新取号（同一次发送的各段仍相同）；从 RMQ 重发单个分段时不再取号，保留原来的号。客户侧（`…Prefix4NewMO`）不要配随机号段：入向时每个分段各取一次，长短信按发送方合并会合并不上（客户侧不使用这种配置，没有改）。
+
+### 4.6 已经拆好的分段从 RMQ 重发
+
+V832：按 70 拆分、有重试码（2500）、随机发送方。第 2 段失败（2500）写进 RMQ，按 RMQ 的 SQL 还原这一段写进 MQM 流重发。重发的分段（`splitStatus > 0`）跳过内容替换、模板、通道模板和通道处理，按第一次发出的样子再发。
+
+| ID | 情况 | 预期 / 实测 |
+|---|---|---|
+| PR-01a/b | R857（`foo:foofoo`）发 `foo` + 70 个 v + ` foo end`，发送方 149118 | 先替换再拆：2 段，`foofoo vvv…` 和 `vvvvvvv foofoo end`，同一个随机号（620045） |
+| PR-01c/d | 第 2 段失败 | 写进 RMQ，MQM 重发 |
+| PR-01e | 重发的第 2 段 | 内容还是 `vvvvvvv foofoo end`（不会再替换成 `foofoofoofoo`），发送方还是 620045 |
+| PR-01f | — | 没有 DR |
+| PR-02a/b | R858（模板 TL）发 `otp 1357` | 先套模板再拆：2 段，`your code is 1357, www…` 和 `www…`，验证码只在第 1 段 |
+| PR-02c～e | 第 2 段失败，从 RMQ 重发 | 内容、发送方和第一次一样 |
+| PR-02f | — | 没有 DR（不会因为第 2 段里没有验证码而模板失败回 10503） |
+
+验证过这两组用例能发现问题：在测试服务器上临时让分段也重走替换，PR-01e、PR-02e 失败（重发的第 2 段内容变了，发送方被重新随机，如 622409 → 8558758），恢复后通过。
+
+### 4.7 通道的名单
 
 | ID | 情况 | 预期 / 实测 |
 |---|---|---|
@@ -218,7 +275,7 @@ SenderReplacement: (PhonePrefix=86,SenderAddress=OLD6,ReplaceTo=NEW6,Ossid=-1,Rs
 | LT-06 | 发送方 VGOOD（在白名单里） | 发出 |
 | LT-07 | V815 是 VIP，发送方 VBAD 在它的黑名单里 | 不查发送方名单，发出 |
 
-### 4.6 改道、重发、DR
+### 4.8 改道、重发、DR
 
 | ID | 情况 | 预期 / 实测 |
 |---|---|---|
@@ -227,6 +284,44 @@ SenderReplacement: (PhonePrefix=86,SenderAddress=OLD6,ReplaceTo=NEW6,Ossid=-1,Rs
 | RB-03 | R851 → V817，内容 `foo` | `11S`，`foofoo` |
 | RB-04 | 失败写 RMQ，MQM 重发 | 还是 `11S`、`foofoo`（不是 `1111S`、`foofoofoofoo`） |
 | DR-01 | R850 的 OLD3 → V803 发出为 NEW3X；供应商 DR DELIVERED | 客户收到的 DR 发送方：客户自己的 OLD3，再加 `AddOriPrefix4DRMO 99`：`99OLD3` |
+
+### 4.9 通道的 Foreword
+
+通道配 `Foreword: 文字`：Core 发给这个通道前把文字加在内容前面（模板、签名、编码转换之后，拆分之前；带 UDH 的不加）。
+
+| 编号 | 配置 | 情况 | 预期 / 实测 |
+|---|---|---|---|
+| FW-01 | V833 `Foreword: MKTPT:2034:`；R862 主 V833、备份 V834 | 发 `abc` | `MKTPT:2034:abc` |
+| FW-02 | V834 `Foreword: FW2:` | V833 失败，改走 V834 | `FW2:abc` |
+| FW-03 | R863 只有主 V833 | V833 失败，从 RMQ 重发回 V833 | `MKTPT:2034:abc`（只加一次） |
+| FW-04 | V835 `Foreword: MKTPT:2034:`，按 70 拆分；R864 | 150 字 | 整条前加一次再拆成 3 段，只有第 1 段以 Foreword 开头 |
+
+FW-02、FW-03 在修复前失败，收到的都是 `abc`：加过 Foreword 的标志随消息存进 Redis、从不清除，`eedcc6c` 起每次进 Core 恢复客户原文后就不再加。2026-12-01 修复：`startFromCustomerText` 恢复原文时清掉这个标志（内容签名的标志一起清；签名目前不使用，没有用例）。
+
+### 4.10 通道侧模板（vendorTemplateReplacement.cfg）
+
+R868、R869 → V839。文件：
+
+```
+[VT839]
+CCBSSID: 839
+ContentReplacement: (PhonePrefix=86,TemplateId=T1,SenderAddress=all,Ossid=-1,Rssid=839);(PhonePrefix=8613,TemplateId=T86,SenderAddress=SNDX,Ossid=-1,Rssid=839);(PhonePrefix=852,TemplateId=T2,SenderAddress=all,Ossid=868,Rssid=839)
+```
+
+| 编号 | 情况 | 预期 / 实测 |
+|---|---|---|
+| VT-01 | R869 → 8615…，`otp 1234` | T1：`your code is 1234 ok` |
+| VT-02 | 8613…，发送方 SNDX | 8613 的规则，T86：`T86 1234` |
+| VT-03 | 8613…，发送方 OTHER | 8613 的规则发送方对不上，退回 86 的规则：T1 |
+| VT-04 | R868 → 852 | `Ossid=868` 的规则：T2，发送方换成模板的 TPLSENDER |
+| VT-05 | R869 → 852 | 852 的规则只给 868：不替换 |
+| VT-06 | 内容 `hello`（没有验证码） | 不发出，DR 10503 |
+| VT-07 | 文件改成只有 86→T2，发 `RELOAD_VENDOR_REPLACE`（即 `vendorContentRP -a`） | T2：`sender tpl 1234` |
+| VT-08 | 8613…，发送方 SNDX | 8613 的规则已删除：按 86，T2 |
+| VT-10 | 删除文件后重新加载 | 读不了，保留在用的规则：T2 |
+| VT-09 | 文件清空后重新加载 | 不再替换：`otp 1234` |
+
+VT-03、VT-09 在修复前失败：较长前缀命中后只再看 `all`，不退回较短前缀；文件清空后重新加载，旧规则一直用到重启。2026-12-01 修复。
 
 ## 5. 第一版的结果（修复前）
 
@@ -248,7 +343,12 @@ SenderReplacement: (PhonePrefix=86,SenderAddress=OLD6,ReplaceTo=NEW6,Ossid=-1,Rs
 
 | 时间 | 环境 | 结果 |
 |---|---|---|
-| 2026-11-27 | 测试服务器全量回归（本次修改） | ReplacementIT 56 项全部通过；全量 2445 项通过、0 失败、26 项已知缺陷 |
+| 2026-11-27 | 测试服务器全量回归（`eedcc6c`） | ReplacementIT 56 项全部通过；全量 2445 项通过、0 失败、26 项已知缺陷 |
+| 2026-11-27 | 测试服务器，加了随机发送方用例后单独运行 | 64 项全部通过 |
+| 2026-11-27 | 测试服务器，加了分段从 RMQ 重发的用例后单独运行 | 76 项全部通过 |
+| 2026-12-01 | 测试服务器，加了 Foreword 用例（4.9）并修复后单独运行 | 80 项全部通过；不带修复时 FW-02、FW-03 失败 |
+| 2026-12-01 | 测试服务器，加了通道侧模板用例（4.10）并修复后单独运行 | 90 项全部通过；修复前 VT-03、VT-09 失败 |
+| 2026-12-01 | 测试服务器，加了 SR-07～13 并修复后单独运行 | 97 项全部通过；修复前 SR-08 失败 |
 
 ## 7. 没有覆盖到的
 
@@ -256,6 +356,5 @@ SenderReplacement: (PhonePrefix=86,SenderAddress=OLD6,ReplaceTo=NEW6,Ossid=-1,Rs
 |---|---|
 | HTTP 通道 | 通道处理对 HTTP 通道同样执行，没有单独的用例 |
 | 从数据库读回 `InSenderAddr` | 不连数据库；测试服务器 MySQL 加列后可用 WdqExpiryIT 那样的手动套件验证 |
-| 重发已拆过的分段 | 跳过内容替换、模板和通道处理，没有用例 |
 | 模板的 `$srdm$` 随机码 | 没有用例 |
 | 通道名单 NonPA + 65 只查 `-2` | 没有用例 |

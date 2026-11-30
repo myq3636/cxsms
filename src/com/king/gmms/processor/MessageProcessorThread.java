@@ -764,6 +764,10 @@ public class MessageProcessorThread extends RunnableMsgTask{
 		if (recipient != null && !recipient.isEmpty()) {
 			message.setRecipientAddress(recipient);
 		}
+		// the channel's Foreword (and A2PContentSignature) was added to the text of an earlier pass, not to the customer's
+		// text: added again for this channel (a backup channel, a retry from RMQ)
+		message.setAddForeword(false);
+		message.setContentSignature(false);
 	}
 
 	/**
