@@ -429,7 +429,7 @@ public final class RouteCase {
 			List<Future<?>> done = new ArrayList<>();
 			for (Customer c : list)
 				done.add(pool.submit(() -> {
-					c.bind(p.getProperty("server.host"), Integer.parseInt(p.getProperty("customer." + c.user + ".port", p.getProperty("server.port")).trim()), p.getProperty("customer.password"));
+					c.bind(p.getProperty("customer." + c.user + ".host", p.getProperty("server.host")), Integer.parseInt(p.getProperty("customer." + c.user + ".port", p.getProperty("server.port")).trim()), p.getProperty("customer.password"));
 					return null;
 				}));
 			for (Future<?> f : done) f.get();
@@ -515,7 +515,7 @@ public final class RouteCase {
 				Thread.sleep(1000);
 				Customer nc = new Customer(u);
 				try {
-					nc.bind(p.getProperty("server.host"), Integer.parseInt(p.getProperty("customer." + u + ".port", p.getProperty("server.port")).trim()), p.getProperty("customer.password"));
+					nc.bind(p.getProperty("customer." + u + ".host", p.getProperty("server.host")), Integer.parseInt(p.getProperty("customer." + u + ".port", p.getProperty("server.port")).trim()), p.getProperty("customer.password"));
 					customers.put(u, nc);
 					events.append(new Date()).append(" re-bound ").append(u).append('\n');
 				} catch (Exception e) {

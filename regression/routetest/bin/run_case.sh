@@ -75,6 +75,20 @@ if $RESTART; then
 	sleep 10   # Core and Client finish starting after the Server port
 fi
 
+# RT_WAIT_PORTS="host:port ...": modules on another machine (docs/性能测试部署与执行手册.md 10), started there by hand
+# once this script has written the config: wait until each listens (at most RT_WAIT_SEC, default 300 s), then 10 s more
+if [ -n "${RT_WAIT_PORTS:-}" ]; then
+	echo "[$(date '+%F %T')] waiting for $RT_WAIT_PORTS"
+	for hp in $RT_WAIT_PORTS; do
+		end=$(($(date +%s) + ${RT_WAIT_SEC:-300}))
+		until timeout 2 bash -c "</dev/tcp/${hp%:*}/${hp##*:}" 2>/dev/null; do
+			[ "$(date +%s)" -ge "$end" ] && { echo "$hp is not listening"; exit 2; }
+			sleep 2
+		done
+	done
+	sleep 10
+fi
+
 # the memory leak test (docs/内存泄漏测试设计.md): bin/memwatch.sh samples while the tool sends
 SOAK=false
 grep -q '^soak.durationSec' "$CASE/case.properties" && ! grep -q '^soak.memwatch=false' "$CASE/case.properties" && SOAK=true
