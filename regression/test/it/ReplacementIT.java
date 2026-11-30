@@ -23,6 +23,15 @@ public class ReplacementIT extends CoreContentIT {
 		m.setMessageSize(text.getBytes(GmmsMessage.AIC_CS_UCS2).length);
 		return m;
 	}
+	/** a WARN line of the Core log with every part */
+	static boolean warned(String... parts) throws Exception {
+		for (String l : Files.readAllLines(Paths.get(home + "log/it.log"))) {
+			boolean all = l.contains("WARN");
+			for (String p : parts) all &= l.contains(p);
+			if (all) return true;
+		}
+		return false;
+	}
 	static String text(GmmsMessage g) { return g == null ? "none" : "[" + g.getTextContent() + "]"; }
 	static boolean is(GmmsMessage g, String text) { return g != null && text.equals(g.getTextContent()); }
 	/**
@@ -106,6 +115,11 @@ public class ReplacementIT extends CoreContentIT {
 		cm.append(cust("V839", 839, ""));
 		cm.append(cust("R868", 868, "")).append(cust("R869", 869, ""));
 		cm.append(cust("R870", 870, "SMSOptionAdvancedSenderReplacement: true\n"));
+		// ExcludeOssid / ExcludeSenderAddress (docs/发送方替换排除客户设计.md 7)
+		cm.append(cust("V843", 843, "SMSOptionAdvancedSenderReplacement: true\n")).append(cust("V844", 844, ""));
+		cm.append(cust("R871", 871, "")).append(cust("R872", 872, "")).append(cust("R873", 873, ""));
+		cm.append(cust("R874", 874, "SMSOptionAdvancedSenderReplacement: true\n"));
+		cm.append(cust("R875", 875, "")).append(cust("R876", 876, ""));
 		// A: content replacement policy
 		cm.append(cust("R810", 810, "SMSOptionContentReplacementPolicy: (prefix=all,value=foo:bar|hello^world:hi|spam|你好:您好)"
 				+ ";(prefix=86,value=baz:qux|\\{@phone#(\\d+)\\}:\\{@phone#(\\d+)\\})"
@@ -157,6 +171,9 @@ public class ReplacementIT extends CoreContentIT {
 		route("R868", 868, "A2PMainRouting: (Priority=30,PhonePrefix=86;852,Relay=V839)");
 		route("R869", 869, "A2PMainRouting: (Priority=30,PhonePrefix=86;852,Relay=V839)");
 		route("R870", 870, "A2PMainRouting: (Priority=30,PhonePrefix=86,Relay=V801)");
+		for (int c = 871; c <= 873; c++) route("R" + c, c, "A2PMainRouting: (Priority=30,PhonePrefix=86;852,Relay=V843)");
+		route("R874", 874, "A2PMainRouting: (Priority=30,PhonePrefix=86;852,Relay=V801)");
+		for (int c = 875; c <= 876; c++) route("R" + c, c, "A2PMainRouting: (Priority=30,PhonePrefix=86;852,Relay=V844)");
 		route("R851", 851, "A2PMainRouting: (Priority=30,PhonePrefix=86,Relay=V817)");
 		route("R852", 852, "A2PMainRouting: (Priority=30,PhonePrefix=86,Relay=V801)");
 		route("R853", 853, "A2PMainRouting: (Priority=30,PhonePrefix=86,Relay=V815)");
@@ -172,8 +189,31 @@ public class ReplacementIT extends CoreContentIT {
 				+ "[T86]\nEnglish: T86 $shortcode$\n\n[T8613]\nEnglish: T8613 $shortcode$\n\n"
 				+ "[T5]\nUNICODE: 只有中文$shortcode$\n\n"
 				+ "[TL]\nEnglish: your code is $shortcode$, " + "w".repeat(90) + "\n");
+		final String VT844 = "[VT844]\nCCBSSID: 844\nContentReplacement: "
+				+ "(PhonePrefix=86,TemplateId=T1,SenderAddress=all,Ossid=-1,Rssid=844,ExcludeOssid=875)"
+				+ ";(PhonePrefix=all,TemplateId=T2,SenderAddress=all,Ossid=-1,Rssid=844,ExcludeSenderAddress=VIP1)"
+				+ ";(PhonePrefix=8613,TemplateId=T86,SenderAddress=S1,Ossid=-1,Rssid=844)"
+				+ ";(PhonePrefix=8613,TemplateId=T8613,SenderAddress=S1,Ossid=-1,Rssid=844)"
+				+ ";(PhonePrefix=852,TemplateId=T1,SenderAddress=all,Ossid=R876,Rssid=844)\n";
 		conf("vendorTemplateReplacement.cfg", "[VT839]\nCCBSSID: 839\nContentReplacement: (PhonePrefix=86,TemplateId=T1,SenderAddress=all,Ossid=-1,Rssid=839)"
-				+ ";(PhonePrefix=8613,TemplateId=T86,SenderAddress=SNDX,Ossid=-1,Rssid=839);(PhonePrefix=852,TemplateId=T2,SenderAddress=all,Ossid=868,Rssid=839)\n");
+				+ ";(PhonePrefix=8613,TemplateId=T86,SenderAddress=SNDX,Ossid=-1,Rssid=839);(PhonePrefix=852,TemplateId=T2,SenderAddress=all,Ossid=868,Rssid=839)\n\n" + VT844);
+		final String S843 = "[S843]\nCCBSSID: 843\nSenderReplacement: "
+				+ "(PhonePrefix=86,SenderAddress=OLD9,ReplaceTo=NEW9,Ossid=-1,Rssid=843,ExcludeOssid=871|872)"
+				+ ";(PhonePrefix=all,SenderAddress=OLD9,ReplaceTo=ALL9,Ossid=-1,Rssid=843)"
+				+ ";(PhonePrefix=86,SenderAddress=OLD9,ReplaceTo=OWN9,Ossid=872,Rssid=843)"
+				+ ";(PhonePrefix=8613,SenderAddress=all,ReplaceTo=ANY13,Ossid=-1,Rssid=843,ExcludeSenderAddress=VIP1|VIP2)"
+				+ ";(PhonePrefix=8613,SenderAddress=all,ReplaceTo=ANY13B,Ossid=-1,Rssid=843)"
+				+ ";(PhonePrefix=852,SenderAddress=DUP,ReplaceTo=FIRST,Ossid=-1,Rssid=843)"
+				+ ";(PhonePrefix=852,SenderAddress=DUP,ReplaceTo=SECOND,Ossid=-1,Rssid=843)"
+				+ ";(PhonePrefix=852,SenderAddress=A1|B1,ReplaceTo=AB,Ossid=-1,Rssid=843)"
+				+ ";(PhonePrefix=852,SenderAddress=A1,ReplaceTo=A,Ossid=-1,Rssid=843)"
+				+ ";(PhonePrefix=86,SenderAddress=OLDX,ReplaceTo=NEWX,Ossid=872,Rssid=843,ExcludeOssid=871)"
+				+ ";(PhonePrefix=86,SenderAddress=OLD10,ReplaceTo=NEW10,Ossid=R871,Rssid=843)"
+				+ ";(PhonePrefix=86,SenderAddress=OLD11,ReplaceTo=NEW11,Ossid=-1,Rssid=843,ExcludeOssid=871|abc)"
+				+ ";(PhonePrefix=86,SenderAddress=OLD12,ReplaceTo=NEW12,Ossid=-1,Rssid=843,ExcludeSenderAddress=OLD12)\n";
+		final String S874 = "[S874]\nCCBSSID: 874\nSenderReplacement: "
+				+ "(PhonePrefix=852,SenderAddress=all,ReplaceTo=C852,Ossid=-1,Rssid=-1,ExcludeOssid=874)"
+				+ ";(PhonePrefix=all,SenderAddress=all,ReplaceTo=CUST,Ossid=874,Rssid=-1,ExcludeSenderAddress=KEEP)\n";
 		final String S870 = "[S870]\nCCBSSID: 870\nSenderReplacement: (PhonePrefix=86,SenderAddress=OLD7,ReplaceTo=NEW7,Ossid=870,Rssid=-1)"
 				+ ";(PhonePrefix=8613,SenderAddress=OLD8,ReplaceTo=NEW8,Ossid=870,Rssid=-1)\n";
 		conf("senderReplacement.cfg", "[S840]\nCCBSSID: 840\nSenderReplacement: (PhonePrefix=86,SenderAddress=OLD1,ReplaceTo=NEW1,Ossid=840,Rssid=-1)"
@@ -181,7 +221,7 @@ public class ReplacementIT extends CoreContentIT {
 				+ "[S841]\nCCBSSID: 841\nSenderReplacement: (PhonePrefix=86,SenderAddress=OLD1,ReplaceTo=NEW1,Ossid=841,Rssid=-1)\n\n"
 				+ "[S803]\nCCBSSID: 803\nSenderReplacement: (PhonePrefix=86,SenderAddress=OLD3,ReplaceTo=NEW3,Ossid=842,Rssid=803);(PhonePrefix=86,SenderAddress=OLD3,ReplaceTo=NEW3X,Ossid=-1,Rssid=803)\n\n"
 				+ "[S806]\nCCBSSID: 806\nSenderReplacement: (PhonePrefix=86,SenderAddress=OLD6,ReplaceTo=NEW6,Ossid=-1,Rssid=806)\n\n"
-				+ S870);
+				+ S870 + "\n" + S843 + "\n" + S874);
 		conf("senderactiondir/809_sender_blacklist.cfg", "86:VBAD\n");
 		conf("senderactiondir/815_sender_blacklist.cfg", "86:VBAD\n");
 		conf("senderactiondir/816_sender_whitelist.cfg", "86:wl:VGOOD:x\n");
@@ -476,6 +516,18 @@ public class ReplacementIT extends CoreContentIT {
 			String vd = drOf(869, vn.getMsgID());
 			check(out(839, vn.getMsgID(), 1) == null && String.valueOf(GmmsStatus.REJECT_TEMPLATE_ERROR.getCode()).equals(vd),
 					"VT-06 no code in the text: not sent, DR " + vd);
+			// ---- ExcludeOssid / ExcludeSenderAddress in vendorTemplateReplacement.cfg (V844) ----
+			g = sent(msg(876, "S", N15, "otp 1234"), 844);
+			check(is(g, "your code is 1234 ok"), "VT-11 R876, 86: rule 1 (T1): " + text(g));
+			g = sent(msg(875, "S", N15, "otp 1234"), 844);
+			check(is(g, "sender tpl 1234") && "TPLSENDER".equals(g.getSenderAddress()), "VT-12 R875 excluded from rule 1: rule 2 (all, T2): " + show(g));
+			g = sent(msg(875, "VIP1", N15, "otp 1234"), 844);
+			check(is(g, "otp 1234"), "VT-13 R875 excluded from rule 1, VIP1 excluded from rule 2: not replaced: " + text(g));
+			g = sent(msg(876, "S1", N13, "otp 1234"), 844);
+			check(is(g, "T86 1234") && warned("[VT844]", "T8613", "never used"), "VT-14 rules 3 and 4 the same: the first (T86), a WARN: " + text(g));
+			g = sent(msg(876, "VIP1", HK, "otp 1234"), 844);
+			check(is(g, "otp 1234") && warned("[VT844]", "R876", "not names"), "VT-15 rule 5 (Ossid=R876) dropped with a WARN; rule 2 excludes VIP1: " + text(g));
+
 			// vendorContentRP -a: RELOAD_VENDOR_REPLACE
 			conf("vendorTemplateReplacement.cfg", "[VT839]\nCCBSSID: 839\nContentReplacement: (PhonePrefix=86,TemplateId=T2,SenderAddress=all,Ossid=-1,Rssid=839)\n");
 			jedis.publish("channel:gmms:control", "RELOAD_VENDOR_REPLACE");
@@ -498,6 +550,40 @@ public class ReplacementIT extends CoreContentIT {
 			// ---- $1 still a group reference ----
 			g = sent(msg(852, "S", N15, "call 1234567 now"), 801);
 			check(is(g, "call 123**** now"), "CR-08b ([0-9]{3})[0-9]{4}:$1****: the group reference works: " + text(g));
+
+			// ---- ExcludeOssid / ExcludeSenderAddress in senderReplacement.cfg, channel side (V843) ----
+			String[][] sr = {
+				{ "SR-14", "873", N15, "OLD9", "NEW9", "not excluded: rule 1" },
+				{ "SR-15", "871", N15, "OLD9", "ALL9", "excluded from rule 1: on to the all rule 2" },
+				{ "SR-16", "872", N15, "OLD9", "OWN9", "its own rule 3 before the Ossid=-1 rules" },
+				{ "SR-17", "871", HK, "OLD9", "ALL9", "852: only rule 2" },
+				{ "SR-18", "873", N13, "OTHER", "ANY13", "8613, SenderAddress=all: rule 4" },
+				{ "SR-19", "873", N13, "VIP1", "ANY13B", "VIP1 excluded from rule 4: rule 5" },
+				{ "SR-20", "873", N13, "OLD9", "ANY13", "the all rule of 8613 before the OLD9 rule of 86" },
+				{ "SR-21", "873", HK, "DUP", "FIRST", "rules 6 and 7 the same: the first" },
+				{ "SR-22", "873", HK, "A1", "AB", "A1 in rules 8 and 9: the first written" },
+				{ "SR-23", "872", N15, "OLDX", "NEWX", "ExcludeOssid of an Ossid=872 rule ignored" },
+				{ "SR-24", "871", N15, "OLD10", "OLD10", "Ossid=R871 (a name): the rule dropped" },
+				{ "SR-25a", "871", N15, "OLD11", "OLD11", "ExcludeOssid=871|abc: 871 still excluded" },
+				{ "SR-25b", "873", N15, "OLD11", "NEW11", "ExcludeOssid=871|abc: 873 not" },
+				{ "SR-26", "873", N15, "OLD12", "NEW12", "ExcludeSenderAddress of a SenderAddress=OLD12 rule ignored" } };
+			for (String[] c : sr) {
+				g = sent(msg(Integer.parseInt(c[1]), c[3], c[2], "hi"), 843);
+				check(g != null && c[4].equals(g.getSenderAddress()), c[0] + " R" + c[1] + " " + c[2] + " " + c[3] + ": " + c[5] + ": " + (g == null ? "none" : g.getSenderAddress()));
+			}
+			check(warned("[S843]", "SECOND", "never used"), "SR-21w a WARN for rule 7");
+			check(warned("[S843]", "OLDX", "ExcludeOssid ignored"), "SR-23w a WARN for rule 10");
+			check(warned("[S843]", "R871", "not names"), "SR-24w a WARN for rule 11");
+			check(warned("[S843]", "OLD11", "ExcludeOssid abc ignored"), "SR-25w a WARN for abc");
+			check(warned("[S843]", "OLD12", "ExcludeSenderAddress ignored"), "SR-26w a WARN for rule 13");
+			// customer side (R874, its own block S874)
+			g = sent(msg(874, "S", N15, "hi"), 801);
+			check(g != null && "CUST".equals(g.getSenderAddress()), "SR-27 customer side, rule 2: " + (g == null ? "none" : g.getSenderAddress()));
+			g = sent(msg(874, "KEEP", N15, "hi"), 801);
+			check(g != null && "KEEP".equals(g.getSenderAddress()), "SR-28 KEEP excluded from rule 2: not replaced: " + (g == null ? "none" : g.getSenderAddress()));
+			g = sent(msg(874, "S", HK, "hi"), 801);
+			check(g != null && "C852".equals(g.getSenderAddress()) && warned("[S874]", "C852", "ExcludeOssid ignored"),
+					"SR-29 ExcludeOssid in a customer's block ignored (a WARN): rule 1: " + (g == null ? "none" : g.getSenderAddress()));
 
 			// ---- senderReplacement.cfg: back to a shorter prefix; RELOAD_PHONE_PREFIX (senderReplacement -a); last: it rewrites the file ----
 			g = sent(msg(870, "OLD8", N13, "hi"), 801);
@@ -523,6 +609,16 @@ public class ReplacementIT extends CoreContentIT {
 			Thread.sleep(1500);
 			g = sent(msg(870, "OLD7", N15, "hi"), 801);
 			check(g != null && "OLD7".equals(g.getSenderAddress()), "SR-13 every rule removed from the file: not replaced any more: " + (g == null ? "none" : g.getSenderAddress()));
+			conf("senderReplacement.cfg", S843.replace("ExcludeOssid=871|872", "ExcludeOssid=872"));
+			jedis.publish("channel:gmms:control", "RELOAD_PHONE_PREFIX");
+			Thread.sleep(1500);
+			g = sent(msg(871, "OLD9", N15, "hi"), 843);
+			check(g != null && "NEW9".equals(g.getSenderAddress()), "SR-30 ExcludeOssid of rule 1 changed to 872, senderReplacement -a: R871 not excluded any more: " + (g == null ? "none" : g.getSenderAddress()));
+			conf("vendorTemplateReplacement.cfg", VT844.replace(",ExcludeOssid=875", ""));
+			jedis.publish("channel:gmms:control", "RELOAD_VENDOR_REPLACE");
+			Thread.sleep(1500);
+			g = sent(msg(875, "S", N15, "otp 1234"), 844);
+			check(is(g, "your code is 1234 ok"), "VT-16 ExcludeOssid of rule 1 removed, vendorContentRP -a: R875 gets T1: " + text(g));
 		} catch (Throwable t) { t.printStackTrace(System.out); failures++; }
 		exit();
 	}

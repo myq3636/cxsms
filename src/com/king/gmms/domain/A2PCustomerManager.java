@@ -18,6 +18,7 @@ import java.util.Comparator;
 import java.util.Date;
 import java.util.HashMap;
 import java.util.HashSet;
+import java.util.LinkedHashSet;
 import java.util.Hashtable;
 import java.util.Iterator;
 import java.util.List;
@@ -119,10 +120,12 @@ public class A2PCustomerManager implements LifecycleListener {
 	private Map<String, Integer> charsetRelay = new ConcurrentHashMap<String, Integer>();
 
 	//senderAddress replacement <ssid,<ossid_rssid,<prefix,<senderAddress, replaceTo>>>>
-	private Map<Integer, Map<String,Map<String,Map<String, String>>>> senderReplacementPrefix = new ConcurrentHashMap<Integer, Map<String,Map<String,Map<String, String>>>>();
+	/** senderReplacement.cfg: block ssid -> "Ossid_Rssid" -> phone prefix -> rules in the order written */
+	private volatile Map<Integer, Map<String, Map<String, List<ReplaceRule>>>> senderReplacementPrefix = new ConcurrentHashMap<Integer, Map<String, Map<String, List<ReplaceRule>>>>();
 	
 	//base vendor template replacement <ssid,<ossid_rssid,<prefix,<senderAddress, templateId>>>>
-	private Map<Integer, Map<String,Map<String,Map<String, String>>>> templateReplacementPrefix = new ConcurrentHashMap<Integer, Map<String,Map<String,Map<String, String>>>>();
+	/** vendorTemplateReplacement.cfg: as senderReplacementPrefix, the value a TemplateId */
+	private volatile Map<Integer, Map<String, Map<String, List<ReplaceRule>>>> templateReplacementPrefix = new ConcurrentHashMap<Integer, Map<String, Map<String, List<ReplaceRule>>>>();
 	
 	// cache (OOP,ROP),Rssid
 	private Map<String, Integer> routingRelayInfo = new ConcurrentHashMap<String, Integer>();
@@ -3142,54 +3145,148 @@ public class A2PCustomerManager implements LifecycleListener {
 		b.ssidToPhonePrefix.put(ssid, list);
 	}
 	
+	/** the SenderReplacement rules of a block of senderReplacement.cfg, added to those of its ssid */
 	private void initSenderReplacementPrefix(A2PCustomerConfig cfg) {
-		A2PCustomerMultiValue relays = cfg.parseRoutingMultiValue("SenderReplacement");
-		if (relays != null) {
-			int ssid = cfg.getSSID();
-			for (Group g : relays.getAllGroups()) {
-				try {
-					String prefixString = g.getAttr("PhonePrefix").getStringValue();
-					String replaceTo = g.getAttr("ReplaceTo").getStringValue();					
-					String senderAddress = g.getAttr("SenderAddress").getStringValue();					
-					String ossid = g.getAttr("Ossid").getStringValue();					
-					String rssid = g.getAttr("Rssid").getStringValue();	
-					log.info("ossid={},prefixString={},replaceTo={},senderAddress={},rssid={},ssid={}",
-							ossid,prefixString,replaceTo,senderAddress,rssid,ssid);
-					if (prefixString == null 
-							|| replaceTo == null || senderAddress == null
-							|| ossid == null || rssid == null || ssid ==0) {
-						continue;
-					}
-					Map<String, Map<String, Map<String, String>>> ssidMap = senderReplacementPrefix.get(ssid);
-					if (ssidMap == null) {
-						ssidMap = new HashMap<String, Map<String,Map<String,String>>>();
-						senderReplacementPrefix.put(ssid, ssidMap);
-					}
-					Map<String, Map<String, String>> prefixMap = ssidMap.get(ossid+"_"+rssid);
-					if (prefixMap == null) {
-						prefixMap = new HashMap<String, Map<String,String>>();
-						ssidMap.put(ossid+"_"+rssid, prefixMap);
-					}										
-					if(prefixString!= null) {
-						String [] prefixList = prefixString.split(A2PCustomerConfig.REGEX_VALUE_SEP);						
-						for(String prefix: prefixList) {
-							Map<String, String> replaceMap = prefixMap.get(prefix);
-							if (replaceMap == null) {
-								replaceMap = new HashMap<String, String>();
-								prefixMap.put(prefix, replaceMap);
-							}
-							replaceMap.put(senderAddress, replaceTo);
-						}
-					}
-					
-				} catch (Exception e) {// modified by Jianming in v1.0.1
-					log.error("initRoutingRelay Exception ignored:{}", g.toString());
-					continue;
+		int ssid = cfg.getSSID();
+		Map<String, Map<String, List<ReplaceRule>>> table = copyOf(senderReplacementPrefix.get(ssid));
+		parseReplaceRules(cfg, "SenderReplacement", "ReplaceTo", table);
+		if (!table.isEmpty()) {
+			senderReplacementPrefix.put(ssid, table);
+		}
+	}
+
+	private static Map<String, Map<String, List<ReplaceRule>>> copyOf(Map<String, Map<String, List<ReplaceRule>>> table) {
+		Map<String, Map<String, List<ReplaceRule>>> copy = new HashMap<String, Map<String, List<ReplaceRule>>>();
+		if (table != null) {
+			for (Map.Entry<String, Map<String, List<ReplaceRule>>> e : table.entrySet()) {
+				Map<String, List<ReplaceRule>> prefixes = new HashMap<String, List<ReplaceRule>>();
+				for (Map.Entry<String, List<ReplaceRule>> p : e.getValue().entrySet()) {
+					prefixes.put(p.getKey(), new ArrayList<ReplaceRule>(p.getValue()));
+				}
+				copy.put(e.getKey(), prefixes);
+			}
+		}
+		return copy;
+	}
+
+	/**
+	 * A rule of senderReplacement.cfg (SenderReplacement) or vendorTemplateReplacement.cfg (ContentReplacement); see
+	 * docs/发送方替换排除客户设计.md 3.
+	 */
+	static final class ReplaceRule {
+		/** null: SenderAddress=all */
+		final Set<String> senders;
+		/** ReplaceTo / TemplateId */
+		final String value;
+		final Set<Integer> excludeOssid;
+		final Set<String> excludeSenders;
+		final String text;
+
+		ReplaceRule(Set<String> senders, String value, Set<Integer> excludeOssid, Set<String> excludeSenders, String text) {
+			this.senders = senders;
+			this.value = value;
+			this.excludeOssid = excludeOssid;
+			this.excludeSenders = excludeSenders;
+			this.text = text;
+		}
+
+		boolean sameAs(ReplaceRule o) {
+			return java.util.Objects.equals(senders, o.senders) && excludeOssid.equals(o.excludeOssid)
+					&& excludeSenders.equals(o.excludeSenders);
+		}
+	}
+
+	private static String attr(Group g, String name) {
+		AttrPair a = g.getAttr(name);
+		String v = a == null ? null : a.getStringValue();
+		return v == null || v.trim().isEmpty() ? null : v.trim();
+	}
+
+	private static Set<String> items(String value) {
+		Set<String> set = new LinkedHashSet<String>();
+		if (value != null) {
+			for (String v : value.split(A2PCustomerConfig.REGEX_VALUE_SEP)) {
+				if (!v.trim().isEmpty()) {
+					set.add(v.trim());
 				}
 			}
 		}
+		return set;
+	}
 
-		
+	/**
+	 * The rules of key (SenderReplacement / ContentReplacement) in block cfg into table ("Ossid_Rssid" -> prefix ->
+	 * rules in the order written), with the checks of docs/发送方替换排除客户设计.md 3.3: Ossid or Rssid not a number:
+	 * the rule dropped; an ExcludeOssid item not a number: the item dropped; ExcludeOssid other than on Ossid=-1 of a
+	 * channel's rule, ExcludeSenderAddress other than on SenderAddress=all: ignored; a rule the same as one before it:
+	 * kept, never used. Each with a WARN.
+	 */
+	private void parseReplaceRules(A2PCustomerConfig cfg, String key, String valueName,
+			Map<String, Map<String, List<ReplaceRule>>> table) {
+		A2PCustomerMultiValue relays = cfg.parseRoutingMultiValue(key);
+		if (relays == null) {
+			return;
+		}
+		String block = cfg.getShortName();
+		for (Group g : relays.getAllGroups()) {
+			StringBuilder t = new StringBuilder("(");
+			for (AttrPair a : g.getAllAttrs()) {
+				t.append(t.length() > 1 ? "," : "").append(a.getItem()).append('=').append(a.getStringValue());
+			}
+			String text = "[" + block + "] " + key + ": " + t.append(')');
+			String prefixes = attr(g, "PhonePrefix");
+			String value = attr(g, valueName);
+			String senderAddress = attr(g, "SenderAddress");
+			String ossidValue = attr(g, "Ossid");
+			String rssidValue = attr(g, "Rssid");
+			if (prefixes == null || value == null || senderAddress == null || ossidValue == null || rssidValue == null) {
+				log.warn("{} not used: PhonePrefix, {}, SenderAddress, Ossid and Rssid are all needed", text, valueName);
+				continue;
+			}
+			int ossid, rssid;
+			try {
+				ossid = Integer.parseInt(ossidValue);
+				rssid = Integer.parseInt(rssidValue);
+			} catch (NumberFormatException e) {
+				log.warn("{} not used: Ossid and Rssid are ssids (numbers), not names", text);
+				continue;
+			}
+			Set<Integer> excludeOssid = new HashSet<Integer>();
+			Set<String> excludeOssidItems = items(attr(g, "ExcludeOssid"));
+			if (!excludeOssidItems.isEmpty()) {
+				if (ossid != -1 || rssid == -1) {
+					log.warn("{}: ExcludeOssid ignored, it is for a channel's rule of Ossid=-1", text);
+				} else {
+					for (String o : excludeOssidItems) {
+						try {
+							excludeOssid.add(Integer.parseInt(o));
+						} catch (NumberFormatException e) {
+							log.warn("{}: ExcludeOssid {} ignored, not an ssid", text, o);
+						}
+					}
+				}
+			}
+			Set<String> senders = "all".equalsIgnoreCase(senderAddress) ? null : items(senderAddress);
+			Set<String> excludeSenders = items(attr(g, "ExcludeSenderAddress"));
+			if (!excludeSenders.isEmpty() && senders != null) {
+				log.warn("{}: ExcludeSenderAddress ignored, it is for a rule of SenderAddress=all", text);
+				excludeSenders = new HashSet<String>();
+			}
+			ReplaceRule rule = new ReplaceRule(senders, value, excludeOssid, excludeSenders, text);
+			Map<String, List<ReplaceRule>> byPrefix = table.computeIfAbsent(ossid + "_" + rssid, k -> new HashMap<String, List<ReplaceRule>>());
+			for (String prefix : items(prefixes)) {
+				String p = "all".equalsIgnoreCase(prefix) ? "all" : prefix;
+				List<ReplaceRule> rules = byPrefix.computeIfAbsent(p, k -> new ArrayList<ReplaceRule>());
+				for (ReplaceRule before : rules) {
+					if (before.sameAs(rule)) {
+						log.warn("{}: never used for PhonePrefix {}, the same as {} before it", text, p, before.text);
+						break;
+					}
+				}
+				rules.add(rule);
+			}
+			log.info("{} loaded (block ssid {})", text, cfg.getSSID());
+		}
 	}
 	
 	/**
@@ -3213,8 +3310,7 @@ public class A2PCustomerManager implements LifecycleListener {
 			return 1;
 		}
 		ConfigFilePublisher.getInstance().publishBlocks("vendorTemplate", path, blocks, "ok", null, null);
-		// channel ssid -> ossid_rssid -> phone prefix -> SenderAddress -> TemplateId
-		Map<Integer, Map<String, Map<String, Map<String, String>>>> rules = new HashMap<Integer, Map<String, Map<String, Map<String, String>>>>();
+		Map<Integer, Map<String, Map<String, List<ReplaceRule>>>> rules = new HashMap<Integer, Map<String, Map<String, List<ReplaceRule>>>>();
 		for (A2PCustomerConfig cfg : blocks.values()) {
 			int ssid;
 			try {
@@ -3224,33 +3320,8 @@ public class A2PCustomerManager implements LifecycleListener {
 				log.error("vendorTemplateReplacement.cfg: block {} without CCBSSID ignored", cfg.getShortName());
 				continue;
 			}
-			A2PCustomerMultiValue relays = cfg.parseRoutingMultiValue("ContentReplacement");
-			if (relays == null) {
-				continue;
-			}
-			for (Group g : relays.getAllGroups()) {
-				try {
-					String prefixString = g.getAttr("PhonePrefix").getStringValue();
-					String templateId = g.getAttr("TemplateId").getStringValue();
-					String senderAddress = g.getAttr("SenderAddress").getStringValue();
-					String ossid = g.getAttr("Ossid").getStringValue();
-					String rssid = g.getAttr("Rssid").getStringValue();
-					log.info("ossid={},prefixString={},TemplateId={},senderAddress={},rssid={},ssid={}",
-							ossid, prefixString, templateId, senderAddress, rssid, ssid);
-					if (prefixString == null || templateId == null || senderAddress == null
-							|| ossid == null || rssid == null || ssid == 0) {
-						continue;
-					}
-					Map<String, Map<String, String>> prefixMap = rules
-							.computeIfAbsent(ssid, k -> new HashMap<String, Map<String, Map<String, String>>>())
-							.computeIfAbsent(ossid + "_" + rssid, k -> new HashMap<String, Map<String, String>>());
-					for (String prefix : prefixString.split(A2PCustomerConfig.REGEX_VALUE_SEP)) {
-						prefixMap.computeIfAbsent(prefix, k -> new HashMap<String, String>()).put(senderAddress, templateId);
-					}
-				} catch (Exception e) {
-					log.error("initVendorContentReplacementPrefix Exception ignored:{}", g.toString());
-				}
-			}
+			Map<String, Map<String, List<ReplaceRule>>> table = rules.computeIfAbsent(ssid, k -> new HashMap<String, Map<String, List<ReplaceRule>>>());
+			parseReplaceRules(cfg, "ContentReplacement", "TemplateId", table);
 		}
 		this.templateReplacementPrefix = rules;
 		return 0;
@@ -4201,127 +4272,79 @@ public class A2PCustomerManager implements LifecycleListener {
 		return false;
 	}
 	
-	/**
-	 * senderReplacement.cfg of ssid (the customer, or the channel with SMSOptionAdvancedSenderReplacement): see
-	 * byLongestPrefix; the rule gives the new sender.
-	 */
+	/** senderReplacement.cfg of ssid (the customer, or the channel with SMSOptionAdvancedSenderReplacement) */
 	public void doSenderAddressReplace(int ssid, GmmsMessage msg) {
-		Map<String, Map<String, Map<String, String>>> ssidMap = senderReplacementPrefix.get(ssid);
-		if (ssidMap == null || ssidMap.isEmpty()) {
-			log.trace(msg, "senderAdress replace not configuration.");
+		ReplaceRule r = byLongestPrefix(senderReplacementPrefix.get(ssid), msg);
+		if (r == null) {
+			log.trace(msg, "no sender replacement rule of {}", ssid);
 			return;
 		}
-		byLongestPrefix(ssidMap, msg, senders -> doSenderReplaceMap(msg, senders));
+		log.debug(msg, "sender {} replaced by {}", msg.getSenderAddress(), r.text);
+		msg.setSenderAddress(r.value);
 	}
 
 	/**
-	 * The rules of one block of senderReplacement.cfg / vendorTemplateReplacement.cfg (ossid_rssid -> phone prefix ->
-	 * SenderAddress -> value): the prefixes of the recipient from the longest to the shortest, then PhonePrefix=all; for
-	 * each, the rules of this customer (Ossid) before those of every customer (Ossid=-1); stops at the first whose
-	 * SenderAddress takes the sender (apply true).
+	 * The rule of table (one block ssid of senderReplacement.cfg / vendorTemplateReplacement.cfg) for msg, or null
+	 * (docs/发送方替换排除客户设计.md 3.2): the prefixes of the recipient from the longest to the shortest, then all; for
+	 * each, the rules of this customer (Ossid) before those of every customer (Ossid=-1); in each, the rules listing the
+	 * sender, then those of SenderAddress=all, in the order written; a rule excluding the customer or the sender skipped.
 	 */
-	private static boolean byLongestPrefix(Map<String, Map<String, Map<String, String>>> ssidMap, GmmsMessage msg,
-			java.util.function.Predicate<Map<String, String>> apply) {
-		List<Map<String, Map<String, String>>> maps = new ArrayList<Map<String, Map<String, String>>>(2);
+	private static ReplaceRule byLongestPrefix(Map<String, Map<String, List<ReplaceRule>>> table, GmmsMessage msg) {
+		if (table == null || table.isEmpty()) {
+			return null;
+		}
+		List<Map<String, List<ReplaceRule>>> groups = new ArrayList<Map<String, List<ReplaceRule>>>(2);
 		for (String k : new String[] { msg.getOSsID() + "_" + msg.getRSsID(), "-1_" + msg.getRSsID() }) {
-			Map<String, Map<String, String>> m = ssidMap.get(k);
+			Map<String, List<ReplaceRule>> m = table.get(k);
 			if (m != null) {
-				maps.add(m);
+				groups.add(m);
 			}
 		}
+		if (groups.isEmpty()) {
+			return null;
+		}
+		int ossid = msg.getOSsID();
+		String sender = msg.getSenderAddress() == null ? "" : msg.getSenderAddress().trim();
 		String recipient = msg.getRecipientAddress() == null ? "" : msg.getRecipientAddress();
 		if (recipient.startsWith("+")) {
 			recipient = recipient.substring(1);
 		}
 		for (int len = recipient.length(); len >= 0; len--) {
 			String prefix = len == 0 ? "all" : recipient.substring(0, len);
-			for (Map<String, Map<String, String>> m : maps) {
-				Map<String, String> senders = m.get(prefix);
-				if (senders != null && apply.test(senders)) {
-					return true;
+			for (Map<String, List<ReplaceRule>> m : groups) {
+				List<ReplaceRule> rules = m.get(prefix);
+				if (rules == null) {
+					continue;
+				}
+				for (ReplaceRule r : rules) {
+					if (r.senders != null && r.senders.contains(sender) && !r.excludeOssid.contains(ossid)) {
+						return r;
+					}
+				}
+				for (ReplaceRule r : rules) {
+					if (r.senders == null && !r.excludeOssid.contains(ossid) && !r.excludeSenders.contains(sender)) {
+						return r;
+					}
 				}
 			}
 		}
-		return false;
+		return null;
 	}
 	
-	/** vendorTemplateReplacement.cfg of channel ssid: see byLongestPrefix; the rule gives the template */
+	/** vendorTemplateReplacement.cfg of channel ssid: the template of the rule found */
 	public void doVendorTemplateReplace(int ssid, GmmsMessage msg) {
-		Map<String, Map<String, Map<String, String>>> ssidMap = templateReplacementPrefix.get(ssid);
-		if (ssidMap == null || ssidMap.isEmpty()) {
+		ReplaceRule r = byLongestPrefix(templateReplacementPrefix.get(ssid), msg);
+		if (r == null) {
 			log.trace(msg, "vendor template replace not configuration.");
 			return;
 		}
-		byLongestPrefix(ssidMap, msg, senders -> doVendorTemplateReplaceMap(msg, senders));
+		log.debug(msg, "vendor template by {}", r.text);
+		doVendorTemplateRepaceByTemplateId(r.value, msg);
 	}
 	
 
 	
-	private boolean doVendorTemplateReplaceMap(GmmsMessage msg,
-			Map<String, String> senderReplaceMap) {
-		for(Map.Entry<String, String> entry: senderReplaceMap.entrySet()){
-			String senderPrefix = entry.getKey();
-			String replaceTo = entry.getValue();
-			String sender = msg.getSenderAddress();
-			if(sender == null){
-			   sender = "";
-			}
-			if (senderPrefix.contains("|")) {
-				String[] senders = senderPrefix.split("\\|");
-				for (int i = 0; i < senders.length; i++) {
-					
-					if (sender.trim().equals(senders[i])) {
-						doVendorTemplateRepaceByTemplateId(replaceTo, msg);
-						return true;
-					}
-				}
-			}else{
-				if (sender.trim().equals(senderPrefix)) {
-					doVendorTemplateRepaceByTemplateId(replaceTo, msg);
-					return true;
-				}
-			}								
-		}
-		String replaceTo = senderReplaceMap.get("all");
-		if (replaceTo!=null) {
-			doVendorTemplateRepaceByTemplateId(replaceTo, msg);
-			return true;
-		}
-		return false;
-	}
 
-	private boolean doSenderReplaceMap(GmmsMessage msg,
-			Map<String, String> senderReplaceMap) {
-		for(Map.Entry<String, String> entry: senderReplaceMap.entrySet()){
-			String senderPrefix = entry.getKey();
-			String replaceTo = entry.getValue();
-			String sender = msg.getSenderAddress();
-			if(sender == null){
-			   sender = "";
-			}
-			if (senderPrefix.contains("|")) {
-				String[] senders = senderPrefix.split("\\|");
-				for (int i = 0; i < senders.length; i++) {
-					
-					if (sender.trim().equals(senders[i])) {
-						msg.setSenderAddress(replaceTo);
-						return true;
-					}
-				}
-			}else{
-				if (sender.trim().equals(senderPrefix)) {
-					msg.setSenderAddress(replaceTo);
-					return true;
-				}
-			}								
-		}
-		String replaceTo = senderReplaceMap.get("all");
-		if (replaceTo!=null) {
-			msg.setSenderAddress(replaceTo);
-			return true;
-		}
-		return false;
-	}
 	
 	
 	/**
