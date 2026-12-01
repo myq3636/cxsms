@@ -20,6 +20,9 @@ public class Constant {
     public static final String RECIPIENT_BLACK_SUFFER_FEX = "_recipient_blacklist.cfg";
     public static final String ROUTING_VENDOR_REPLACEMENT = "vendorRoutingReplacement.cfg";
     public static final String DEFAULT_ROUTING_SUFFER = "_default";
+    /** number routing files: {routing dir}/number/{customer}_num_routingInfo.cfg (docs/号码路由单独文件设计.md) */
+    public static final String NUMBER_ROUTING_DIR = "number";
+    public static final String NUMBER_ROUTING_SUFFER = "_num";
     public static final String GMD_GMMS_SYSTEM = "GMMS";
     public static final String GMD_IOSMS_GMMS_SYSTEM = "GMMSANDIO-SMS";
     public static final String A2P = "A2P";

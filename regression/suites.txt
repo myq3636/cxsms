@@ -61,6 +61,7 @@ GmmsReloadIT it.GmmsReloadIT it
 ConfigFileIT it.ConfigFileIT it
 RegistryBatchIT it.RegistryBatchIT it-server
 IncrementalRoutingIT it.IncrementalRoutingIT it
+NumberRoutingFileIT it.NumberRoutingFileIT it-mod:CoreEngine1
 RenameReloadCore it.RenameReloadIT it-mod:CoreEngine1
 RenameReloadServer it.RenameReloadIT it-mod:MultiSmppServer1
 RenameReloadClient it.RenameReloadIT it-mod:MultiSmppClient1

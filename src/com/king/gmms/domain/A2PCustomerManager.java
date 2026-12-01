@@ -306,6 +306,11 @@ public class A2PCustomerManager implements LifecycleListener {
 	/** routing file block name -> loaded file; a file that fails keeps its entry, so it keeps its routing */
 	private volatile Map<String, RoutingFile> routingFiles = new HashMap<String, RoutingFile>();
 	private volatile boolean routingHasFailed = false;
+	/** number routing files (docs/号码路由单独文件设计.md): block name ({customer}_num) -> block, for Redis */
+	private volatile Map<String, A2PCustomerConfig> numberRoutingInfoMap = new ConcurrentHashMap<String, A2PCustomerConfig>();
+	private volatile boolean numberRoutingHasFailed = false;
+	/** a number routing file in routingFiles: number/{customer}_num */
+	private static final String NUMBER_FILE_KEY = Constant.NUMBER_ROUTING_DIR + "/";
 	private static final int CONFIG_FILE_STABLE_ATTEMPTS = 10;
 
 	public A2PCustomerManager(String conFile) {
@@ -1571,6 +1576,8 @@ public class A2PCustomerManager implements LifecycleListener {
 				ConfigFilePublisher.getInstance().publishFailure("routing", "no routing file");
 				return 1;
 			}
+			// the number routing files, loaded like the others (docs/号码路由单独文件设计.md 4)
+			onDisk.putAll(numberRoutingFilesOnDisk(new File(path, Constant.NUMBER_ROUTING_DIR)));
 			Map<String, RoutingFile> current = this.routingFiles;
 			List<String> changed = new ArrayList<String>();
 			Map<String, String> states = new HashMap<String, String>();
@@ -1590,21 +1597,20 @@ public class A2PCustomerManager implements LifecycleListener {
 					removed.add(name);
 				}
 			}
-			String tooMany = tooManyRoutingFilesRemoved(removed.size(), current.size());
-			if (tooMany != null) {
-				log.error("routing reload rejected, routing stays as it is: {}. If this is intended, raise ReloadCustomerMaxRemovePercent and reload", tooMany);
-				ConfigFilePublisher.getInstance().publishFailure("routing", tooMany);
+			// the customer files and the number routing files each have their own limit
+			String tooMany = tooManyRoutingFilesRemoved(countRoutingFiles(removed, false), countRoutingFiles(current.keySet(), false));
+			String tooManyNumbers = tooManyRoutingFilesRemoved(countRoutingFiles(removed, true), countRoutingFiles(current.keySet(), true));
+			if (tooMany != null || tooManyNumbers != null) {
+				String why = tooMany != null ? tooMany : "number routing files: " + tooManyNumbers;
+				log.error("routing reload rejected, routing stays as it is: {}. If this is intended, raise ReloadCustomerMaxRemovePercent and reload", why);
+				ConfigFilePublisher.getInstance().publishFailure(tooMany != null ? "routing" : "routingNumber", why);
 				return 1;
 			}
 			if (changed.isEmpty() && removed.isEmpty()) {
 				log.info("Reload routingInfo completed, no routing file changed. action={}, files={}", action, onDisk.size());
-				if (routingHasFailed) {
-					// the file that failed was deleted
-					routingHasFailed = false;
-					publishRouting(path, new TreeMap<String, String>());
-				} else {
-					ConfigFilePublisher.getInstance().publishResultOk("routing");
-				}
+				Map<String, String> none = new TreeMap<String, String>();
+				publishRoutingResult(path, false, false, none, false);
+				publishRoutingResult(path, false, false, none, true);
 				return 0;
 			}
 			// a file written just now gets one interval to finish; one still changing fails on its own
@@ -1620,49 +1626,76 @@ public class A2PCustomerManager implements LifecycleListener {
 			}
 			Map<String, RoutingFile> next = new HashMap<String, RoutingFile>(current);
 			next.keySet().removeAll(removed);
-			int loaded = 0;
+			List<String> loadedNames = new ArrayList<String>();
 			for (String name : changed) {
 				if (failed.containsKey(name)) {
 					continue;
 				}
 				try {
 					File file = onDisk.get(name);
-					A2PCustomerConfig block = A2PCustomerConfig.parseRoutingFile(file, name);
-					com.king.gmms.routing.rule.RuleSet tables = loadRoutingRules(block);
+					boolean numbers = name.startsWith(NUMBER_FILE_KEY);
+					A2PCustomerConfig block = A2PCustomerConfig.parseRoutingFile(file, routingSetName(name));
+					com.king.gmms.routing.rule.RuleSet tables = loadRoutingRules(block, numbers);
 					if (!String.valueOf(states.get(name)).equals(fileState(file))) {
 						throw new IllegalStateException("file changed while being read");
 					}
 					next.put(name, new RoutingFile(states.get(name), block, tables));
-					loaded++;
+					loadedNames.add(routingSetName(name));
 				} catch (Exception e) {
 					failed.put(name, String.valueOf(e.getMessage() == null ? e : e.getMessage()));
 				}
 			}
+			int loaded = loadedNames.size();
 			for (Map.Entry<String, String> e : failed.entrySet()) {
 				log.error("routing file {} not loaded, it keeps its previous routing: {}", e.getKey(), e.getValue());
 			}
-			routingHasFailed = !failed.isEmpty();
 			if (startup || loaded > 0 || !removed.isEmpty()) {
 				// every table is replaced by one reference: a lookup sees one complete version, and the
 				// old tables are left to lookups still using them (never cleared)
 				List<com.king.gmms.routing.rule.RuleSet> sets = new ArrayList<com.king.gmms.routing.rule.RuleSet>();
 				Map<String, A2PCustomerConfig> blocks = new ConcurrentHashMap<String, A2PCustomerConfig>();
+				Map<String, A2PCustomerConfig> numberBlocks = new ConcurrentHashMap<String, A2PCustomerConfig>();
 				for (Map.Entry<String, RoutingFile> e : next.entrySet()) {
 					sets.add(e.getValue().tables);
-					blocks.put(e.getKey(), e.getValue().block);
+					if (e.getKey().startsWith(NUMBER_FILE_KEY)) {
+						numberBlocks.put(routingSetName(e.getKey()), e.getValue().block);
+					} else {
+						blocks.put(e.getKey(), e.getValue().block);
+					}
 				}
 				this.routingFiles = next;
 				this.routingInfoMap = blocks;
+				this.numberRoutingInfoMap = numberBlocks;
 				this.ruleIndex = new com.king.gmms.routing.rule.RuleIndex(sets);
 				com.king.message.gmms.MessageStoreManager.recheckRoutingLevelColumn();
 				com.king.message.gmms.MessageStoreManager.recheckInSenderAddrColumn();
 				String moduleName = System.getProperty("module");
 				boolean routerModule = !startup && ModuleManager.getInstance().getRouterModules().contains(moduleName);
 				if (routerModule) {
-					loadRoutingInfoToRedis(moduleName);
+					if (force) {
+						loadRoutingInfoToRedis(moduleName);
+					} else {
+						List<String> removedNames = new ArrayList<String>();
+						for (String name : removed) {
+							removedNames.add(routingSetName(name));
+						}
+						loadRoutingInfoToRedis(moduleName, loadedNames, removedNames);
+					}
 				}
 			}
-			publishRouting(path, failed);
+			// each kind published when one of its files was read, removed or failed
+			Map<String, String> failedMain = new TreeMap<String, String>(), failedNumbers = new TreeMap<String, String>();
+			for (Map.Entry<String, String> e : failed.entrySet()) {
+				if (e.getKey().startsWith(NUMBER_FILE_KEY)) {
+					failedNumbers.put(routingSetName(e.getKey()), e.getValue());
+				} else {
+					failedMain.put(e.getKey(), e.getValue());
+				}
+			}
+			List<String> touched = new ArrayList<String>(changed);
+			touched.addAll(removed);
+			publishRoutingResult(path, startup, countRoutingFiles(touched, false) > 0, failedMain, false);
+			publishRoutingResult(path, startup, countRoutingFiles(touched, true) > 0, failedNumbers, true);
 			log.info("Reload routingInfo completed. action={}, files={}, loaded={}, removed={}, failed={}, costMs={}", action,
 					next.size(), loaded, removed.size(), failed.size(), System.currentTimeMillis() - begin);
 			return failed.isEmpty() ? 0 : 1;
@@ -1670,6 +1703,40 @@ public class A2PCustomerManager implements LifecycleListener {
 			log.warn("reload routing info error. action=" + action + ", path=" + path, ex);
 			ConfigFilePublisher.getInstance().publishFailure("routing", String.valueOf(ex));
 			return 1;
+		}
+	}
+
+	/** the rule set (block) name of a routing file: number/{customer}_num -> {customer}_num */
+	private static String routingSetName(String fileKey) {
+		return fileKey.startsWith(NUMBER_FILE_KEY) ? fileKey.substring(NUMBER_FILE_KEY.length()) : fileKey;
+	}
+
+	private static int countRoutingFiles(java.util.Collection<String> fileKeys, boolean numbers) {
+		int n = 0;
+		for (String k : fileKeys) {
+			if (k.startsWith(NUMBER_FILE_KEY) == numbers) {
+				n++;
+			}
+		}
+		return n;
+	}
+
+	/**
+	 * The result of one reload for the customer files (routing) or the number routing files (routingNumber):
+	 * their content published when one of them was read, removed or failed, or when a failure is to be cleared.
+	 */
+	private void publishRoutingResult(String path, boolean startup, boolean touched, Map<String, String> failed, boolean numbers) {
+		boolean hadFailed = numbers ? numberRoutingHasFailed : routingHasFailed;
+		if (numbers) {
+			numberRoutingHasFailed = !failed.isEmpty();
+		} else {
+			routingHasFailed = !failed.isEmpty();
+		}
+		if (startup || touched || hadFailed) {
+			// hadFailed: the file that failed was deleted, or now loads
+			publishRouting(path, failed, numbers);
+		} else {
+			ConfigFilePublisher.getInstance().publishResultOk(numbers ? "routingNumber" : "routing");
 		}
 	}
 
@@ -1682,7 +1749,34 @@ public class A2PCustomerManager implements LifecycleListener {
 		Map<String, File> out = new HashMap<String, File>();
 		for (File f : files) {
 			if (f.isFile() && f.getName().endsWith(Constant.ROUTING_SUFFER_FEX)) {
-				out.put(f.getName().substring(0, f.getName().indexOf(Constant.ROUTING_SUFFER_FEX)).trim(), f);
+				String name = f.getName().substring(0, f.getName().indexOf(Constant.ROUTING_SUFFER_FEX)).trim();
+				if (name.endsWith(Constant.NUMBER_ROUTING_SUFFER)) {
+					log.warn("[ROUTING] {} not loaded: a number routing file belongs in {}/", f.getName(), Constant.NUMBER_ROUTING_DIR);
+					continue;
+				}
+				out.put(name, f);
+			}
+		}
+		return out;
+	}
+
+	/** the number routing files {customer}_num_routingInfo.cfg in dir: number/{customer}_num -> file; none when no dir */
+	private static Map<String, File> numberRoutingFilesOnDisk(File dir) {
+		Map<String, File> out = new HashMap<String, File>();
+		File[] files = dir.listFiles();
+		if (files == null) {
+			return out;
+		}
+		String suffix = Constant.NUMBER_ROUTING_SUFFER + Constant.ROUTING_SUFFER_FEX;
+		for (File f : files) {
+			if (!f.isFile()) {
+				continue;
+			}
+			if (f.getName().endsWith(suffix) && f.getName().length() > suffix.length()) {
+				out.put(NUMBER_FILE_KEY + f.getName().substring(0, f.getName().length() - Constant.ROUTING_SUFFER_FEX.length()).trim(), f);
+			} else if (f.getName().endsWith(Constant.ROUTING_SUFFER_FEX)) {
+				log.warn("[ROUTING] {}/{} not loaded: a number routing file is named {customer}{}", Constant.NUMBER_ROUTING_DIR,
+						f.getName(), suffix);
 			}
 		}
 		return out;
@@ -1705,7 +1799,7 @@ public class A2PCustomerManager implements LifecycleListener {
 	 * The rules of one routing file (docs/路由重构设计.md 2.2, 2.5, 2.7). A wrong rule fails the file, which then keeps
 	 * its previous routing; the old config names and unknown ones are warned about and not used.
 	 */
-	private com.king.gmms.routing.rule.RuleSet loadRoutingRules(A2PCustomerConfig block) throws CustomerConfigurationException {
+	private com.king.gmms.routing.rule.RuleSet loadRoutingRules(A2PCustomerConfig block, boolean numbers) throws CustomerConfigurationException {
 		Map<String, String> lines = block.getLinesWithOriginalNames();
 		if (lines.isEmpty()) {
 			throw new CustomerConfigurationException("empty routing file");
@@ -1722,7 +1816,7 @@ public class A2PCustomerManager implements LifecycleListener {
 		com.king.gmms.routing.rule.RuleSet set = com.king.gmms.routing.rule.RuleSet.parse(block, ssid, n -> {
 			int x = getSSidbyCustomerNameshort(getShortNameByValue(n));
 			return x <= 0 && n.matches("\\d+") ? Integer.parseInt(n) : x;
-		});
+		}, numbers);
 		for (String w : set.warnings()) {
 			log.warn("[ROUTING] {}", w);
 		}
@@ -1866,9 +1960,12 @@ public class A2PCustomerManager implements LifecycleListener {
 		}
 	}
 
-	private void publishRouting(final String path, final Map<String, String> failed) {
-		final Map<String, A2PCustomerConfig> blocks = this.routingInfoMap;
-		ConfigFilePublisher.getInstance().publishLater("routing", new Runnable() {
+	/** numbers: the number routing files, as routingNumber (docs/号码路由单独文件设计.md 5.2) */
+	private void publishRouting(final String path, final Map<String, String> failed, boolean numbers) {
+		final Map<String, A2PCustomerConfig> blocks = numbers ? this.numberRoutingInfoMap : this.routingInfoMap;
+		final String name = numbers ? "routingNumber" : "routing";
+		final String file = numbers ? new File(path, Constant.NUMBER_ROUTING_DIR).getPath() : path;
+		ConfigFilePublisher.getInstance().publishLater(name, new Runnable() {
 			public void run() {
 				try {
 					StringBuilder sb = new StringBuilder();
@@ -1876,14 +1973,14 @@ public class A2PCustomerManager implements LifecycleListener {
 						sb.append(sb.length() == 0 ? "" : ";").append(e.getKey()).append(':').append(e.getValue());
 					}
 					Map<String, String> fields = new HashMap<String, String>();
-					fields.put("routing.failed", sb.toString());
+					fields.put(name + ".failed", sb.toString());
 					Map<String, String> index = new TreeMap<String, String>();
 					Map<String, String> routes = new TreeMap<String, String>();
 					buildChannelIndex(blocks, index, routes);
-					ConfigFilePublisher.getInstance().publishBlocks("routing", path, blocks, failed.isEmpty() ? "ok" : "partial",
+					ConfigFilePublisher.getInstance().publishBlocks(name, file, blocks, failed.isEmpty() ? "ok" : "partial",
 							null, fields, index, routes);
 				} catch (Exception e) {
-					log.warn("routing content not published to Redis", e);
+					log.warn(name + " content not published to Redis", e);
 				}
 			}
 		});
@@ -1914,6 +2011,33 @@ public class A2PCustomerManager implements LifecycleListener {
 				if (!e.getValue().isEmpty()) {
 					p.hset(e.getKey(), e.getValue());
 					p.sadd("routingkey", e.getKey());
+				}
+			}
+		});
+	}
+
+	/**
+	 * The routing rules of the files one reload read (their Rules key rewritten) or removed (deleted); the other
+	 * files' keys stay as they are (docs/号码路由单独文件设计.md 5.1).
+	 */
+	private void loadRoutingInfoToRedis(String core, final List<String> loaded, final List<String> removed) {
+		final com.king.redis.RedisClient redis = GmmsUtility.getInstance().getRedisClient();
+		final com.king.gmms.routing.rule.RuleIndex index = this.ruleIndex;
+		final String prefix = "routingInfo" + core + ".Rules:";
+		redis.getStateRedis().runPipeline(p -> {
+			for (String name : removed) {
+				p.del(prefix + name);
+				p.srem("routingkey", prefix + name);
+			}
+			for (String name : loaded) {
+				com.king.gmms.routing.rule.RuleSet set = index.byName(name);
+				Map<String, String> rules = set == null ? null : set.describe();
+				p.del(prefix + name);
+				if (rules != null && !rules.isEmpty()) {
+					p.hset(prefix + name, rules);
+					p.sadd("routingkey", prefix + name);
+				} else {
+					p.srem("routingkey", prefix + name);
 				}
 			}
 		});

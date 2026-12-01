@@ -28,6 +28,9 @@ import com.king.gmms.routing.rule.RoutingRule.Layer;
  * </pre>
  * A file with a wrong rule fails as a whole ({@link #parse} throws); the old {@code ...RoutingRelay} names and
  * unknown {@code ...Routing} names are only warned about.
+ * <p>
+ * A number routing file (number/{customer}_num_routingInfo.cfg, docs/号码路由单独文件设计.md) has only A2PNumberRouting;
+ * a customer with one routes its number layer by it ({@link #withNumbers}).
  */
 public final class RuleSet {
 	public static final int MAX_LEVEL = 10;
@@ -39,6 +42,10 @@ public final class RuleSet {
 
 	final String name;
 	final int ssid;
+	/** a number routing file */
+	final boolean numbers;
+	/** merged by {@link #withNumbers}: the number routing file the number layer comes from, else null */
+	final String numberFile;
 	/** [layer][level]: group key -> rules by priority; null when the file has none */
 	private final Map<String, List<RoutingRule>>[][] groups;
 	/** [layer][level]: the longest prefix (layers SEC, MAIN) */
@@ -47,9 +54,11 @@ public final class RuleSet {
 	private final int count;
 
 	@SuppressWarnings("unchecked")
-	private RuleSet(String name, int ssid, List<RoutingRule> rules, List<String> warnings) {
+	private RuleSet(String name, int ssid, List<RoutingRule> rules, List<String> warnings, boolean numbers, String numberFile) {
 		this.name = name;
 		this.ssid = ssid;
+		this.numbers = numbers;
+		this.numberFile = numberFile;
 		this.warnings = warnings;
 		this.count = rules.size();
 		groups = new Map[Layer.values().length][MAX_LEVEL + 1];
@@ -91,6 +100,31 @@ public final class RuleSet {
 		return ssid;
 	}
 
+	public boolean isNumberFile() {
+		return numbers;
+	}
+
+	/** the rules of this file, the number layer taken from the customer's number routing file num instead */
+	RuleSet withNumbers(RuleSet num) {
+		List<RoutingRule> rules = new ArrayList<RoutingRule>();
+		for (RoutingRule r : all()) {
+			if (r.layer != Layer.NUMBER) {
+				rules.add(r);
+			}
+		}
+		rules.addAll(num.all());
+		return new RuleSet(name, ssid, rules, new ArrayList<String>(warnings), false, num.name);
+	}
+
+	boolean hasNumberRules() {
+		return groups[Layer.NUMBER.ordinal()][0] != null;
+	}
+
+	/** the file a rule of this set is in (the number routing file for the number layer of a merged set) */
+	String fileOf(RoutingRule r) {
+		return numberFile != null && r.layer == Layer.NUMBER ? numberFile : name;
+	}
+
 	public int size() {
 		return count;
 	}
@@ -105,7 +139,7 @@ public final class RuleSet {
 	 */
 	public Map<String, String> describe() {
 		Map<String, String> out = new java.util.TreeMap<String, String>();
-		out.put("_file", ssid > 0 ? "CCBSSID=" + ssid
+		out.put("_file", ssid > 0 ? "CCBSSID=" + ssid + (numbers ? ", number routing file" : "")
 				: "default of service type " + (name.endsWith(com.king.gmms.Constant.DEFAULT_ROUTING_SUFFER)
 						? name.substring(0, name.length() - com.king.gmms.Constant.DEFAULT_ROUTING_SUFFER.length()) : name));
 		if (!warnings.isEmpty()) {
@@ -132,13 +166,15 @@ public final class RuleSet {
 
 	/** every rule of the file */
 	List<RoutingRule> all() {
+		// a rule is in every group it names (a number rule: thousands): seen by identity, not List.contains
+		Set<RoutingRule> seen = Collections.newSetFromMap(new java.util.IdentityHashMap<RoutingRule, Boolean>());
 		List<RoutingRule> out = new ArrayList<RoutingRule>();
 		for (Map<String, List<RoutingRule>>[] byLevel : groups) {
 			for (Map<String, List<RoutingRule>> g : byLevel) {
 				if (g != null) {
 					for (List<RoutingRule> l : g.values()) {
 						for (RoutingRule r : l) {
-							if (!out.contains(r)) {
+							if (seen.add(r)) {
 								out.add(r);
 							}
 						}
@@ -235,6 +271,12 @@ public final class RuleSet {
 	 * Throws CustomerConfigurationException naming the file, the config and the rule when a rule is wrong.
 	 */
 	public static RuleSet parse(A2PCustomerConfig block, int ssid, ToIntFunction<String> ssidOf) throws CustomerConfigurationException {
+		return parse(block, ssid, ssidOf, false);
+	}
+
+	/** numbers: a number routing file, where only A2PNumberRouting is used (the other names are warned about) */
+	public static RuleSet parse(A2PCustomerConfig block, int ssid, ToIntFunction<String> ssidOf, boolean numbers)
+			throws CustomerConfigurationException {
 		String file = block.getShortName();
 		List<String> warnings = new ArrayList<String>();
 		List<RoutingRule> rules = new ArrayList<RoutingRule>();
@@ -257,6 +299,10 @@ public final class RuleSet {
 			}
 			Layer layer = (Layer) ll[0];
 			int level = (Integer) ll[1];
+			if (numbers && layer != Layer.NUMBER) {
+				warnings.add(key + ": not used in a number routing file (only A2PNumberRouting)");
+				continue;
+			}
 			A2PCustomerMultiValue value = block.parseRoutingMultiValue(key);
 			if (value == null) {
 				throw new CustomerConfigurationException(file + " " + key + ": wrong format");
@@ -269,7 +315,7 @@ public final class RuleSet {
 			}
 		}
 		checkPriorities(file, rules);
-		return new RuleSet(file, ssid, rules, warnings);
+		return new RuleSet(file, ssid, rules, warnings, numbers, null);
 	}
 
 	private static String attr(Group g, String name) {

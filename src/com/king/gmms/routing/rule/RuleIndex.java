@@ -8,7 +8,10 @@ import java.util.Map;
 
 import com.king.framework.SystemLogger;
 
-/** The rules of every routing file, by customer ssid and by file name; replaced as a whole on reload. */
+/**
+ * The rules of every routing file, by customer ssid (the customer's file, its number layer from its number routing file
+ * when it has one) and by file name; replaced as a whole on reload.
+ */
 public final class RuleIndex implements RuleRouter.Tables {
 	private static final SystemLogger log = SystemLogger.getSystemLogger(RuleIndex.class);
 	public static final RuleIndex EMPTY = new RuleIndex(Collections.<RuleSet>emptyList());
@@ -21,14 +24,34 @@ public final class RuleIndex implements RuleRouter.Tables {
 	private final Map<String, RoutingRule> templateRules = new HashMap<String, RoutingRule>();
 
 	public RuleIndex(Collection<RuleSet> sets) {
+		Map<Integer, RuleSet> numbers = new HashMap<Integer, RuleSet>();
 		for (RuleSet s : sets) {
 			byName.put(s.name, s);
 			if (s.ssid > 0) {
-				RuleSet other = bySsid.put(s.ssid, s);
+				RuleSet other = (s.numbers ? numbers : bySsid).put(s.ssid, s);
 				if (other != null) {
-					log.warn("routing files {} and {} have the same CCBSSID {}: {} is used", other.name, s.name, s.ssid, s.name);
+					log.warn("{} {} and {} have the same CCBSSID {}: {} is used", s.numbers ? "number routing files" : "routing files",
+							other.name, s.name, s.ssid, s.name);
 				}
 			}
+		}
+		// a number routing file gives its customer's number layer (docs/号码路由单独文件设计.md 3)
+		for (Map.Entry<Integer, RuleSet> e : numbers.entrySet()) {
+			RuleSet own = bySsid.get(e.getKey());
+			if (own != null && own.hasNumberRules()) {
+				log.warn("[ROUTING] A2PNumberRouting of {} not used: the number routes of CCBSSID {} are in {}", own.name, e.getKey(),
+						e.getValue().name);
+			}
+			bySsid.put(e.getKey(), own == null ? e.getValue() : own.withNumbers(e.getValue()));
+		}
+		List<RuleSet> inUse = new java.util.ArrayList<RuleSet>(bySsid.values());
+		for (RuleSet s : sets) {
+			if (s.ssid <= 0) {
+				inUse.add(s);
+			}
+		}
+		// the content templates of the rules in use
+		for (RuleSet s : inUse) {
 			for (RoutingRule r : s.all()) {
 				if (r.templateId == null || r.layer == RoutingRule.Layer.OP) {
 					continue;

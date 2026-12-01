@@ -149,12 +149,12 @@ public final class RuleRouter {
 				int rssid = ruleRssid > 0 ? ctm.replacedChannel(msg, ruleRssid) : ruleRssid;
 				String bad = unusable(rssid, msg);
 				if (bad != null) {
-					return new Choice(Status.UNAVAILABLE, rssid, ruleRssid, rule, 0, group, set.name, bad);
+					return new Choice(Status.UNAVAILABLE, rssid, ruleRssid, rule, 0, group, set.fileOf(rule), bad);
 				}
 				if (ctm.isInRopFailedMode(rssid)) {
-					return new Choice(Status.ROP_FAILED, rssid, ruleRssid, rule, 0, group, set.name, "channel in ROP failed mode");
+					return new Choice(Status.ROP_FAILED, rssid, ruleRssid, rule, 0, group, set.fileOf(rule), "channel in ROP failed mode");
 				}
-				return new Choice(Status.OK, rssid, ruleRssid, rule, 0, group, set.name, null);
+				return new Choice(Status.OK, rssid, ruleRssid, rule, 0, group, set.fileOf(rule), null);
 			}
 		}
 		return new Choice(Status.NO_RULE, 0, 0, null, 0, null, null, "no routing rule matched");
@@ -225,7 +225,7 @@ public final class RuleRouter {
 					}
 					if (ruleRssid == 0) {
 						if (log.isDebugEnabled()) {
-							log.debug(msg, "[MT-REROUTE] {} backup{} {}: every channel already used, level not matched", set.name, level, rule.source);
+							log.debug(msg, "[MT-REROUTE] {} backup{} {}: every channel already used, level not matched", set.fileOf(rule), level, rule.source);
 						}
 						continue;
 					}
@@ -235,10 +235,10 @@ public final class RuleRouter {
 						bad = "channel in ROP failed mode";
 					}
 					if (bad != null) {
-						log.info(msg, "[MT-REROUTE] {} backup{} {} rssid={}: {}, next level", set.name, level, rule.source, rssid, bad);
+						log.info(msg, "[MT-REROUTE] {} backup{} {} rssid={}: {}, next level", set.fileOf(rule), level, rule.source, rssid, bad);
 						continue levels;
 					}
-					return new Choice(Status.OK, rssid, ruleRssid, rule, level, group, set.name, null);
+					return new Choice(Status.OK, rssid, ruleRssid, rule, level, group, set.fileOf(rule), null);
 				}
 			}
 		}
