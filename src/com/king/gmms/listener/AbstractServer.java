@@ -125,6 +125,8 @@ public abstract class AbstractServer implements A2PService, Runnable {
 			log.info("{} initializing Redis client. redisStatus={}", module, redisStatus);
 			gmmsUtility.initRedisClient(redisStatus);
 			log.info("{} Redis client initialized.", module);
+			// one process per module, before it listens (docs/共享conf按机器启动模块设计.md 4)
+			com.king.gmms.ha.ModuleOwner.claim(module);
 
 			serverThread = new Thread(A2PThreadGroup.getInstance(), this,
 					module);

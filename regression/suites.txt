@@ -86,6 +86,7 @@ CoreFailoverIT it.CoreFailoverIT it-multicore
 ShardZeroIT it.ShardZeroIT it-multicore
 GracefulStopIT it.GracefulStopIT it-multicore
 ModuleRegistryIT it.ModuleRegistryIT it-multi
+ModuleOwnerIT it.ModuleOwnerIT it
 DrainCoreIT it.DrainCoreIT it-multicore
 DrainClientIT it.DrainClientIT it-multiclient
 DrainServerIT it.DrainServerIT it-multi

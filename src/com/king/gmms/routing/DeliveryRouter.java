@@ -43,6 +43,8 @@ public class DeliveryRouter implements A2PService{
 		String redisStatus = "M";
 		
 		gmmsUtility.initRedisClient(redisStatus);
+		// one process per module, before it takes any shard (docs/共享conf按机器启动模块设计.md 4)
+		com.king.gmms.ha.ModuleOwner.claim(module);
 		gmmsUtility.initCoreShardAssignment();
 		statusReporter = ModuleStatusReporter.start(gmmsUtility, "core", module, gmmsUtility.getNodeId());
 		gmmsUtility.initDBManager(dbstatus);

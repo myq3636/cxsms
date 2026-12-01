@@ -137,6 +137,8 @@ public abstract class AbstractHttpServer extends HttpServlet implements
 			DatabaseStatus dbstatus = DatabaseStatus.MASTER_USED;
 			String redisStatus = "M"; // V4.0 Default to Master, synchronized via Redis Pub/Sub
 			gmmsUtility.initRedisClient(redisStatus);
+			// one process per module, before it listens (docs/共享conf按机器启动模块设计.md 4)
+			com.king.gmms.ha.ModuleOwner.claim(System.getProperty("module"));
 			gmmsUtility.initDBManager(dbstatus);
 			ensureHttpServerStatusReporter();
 			System.out.println("Starting service:"

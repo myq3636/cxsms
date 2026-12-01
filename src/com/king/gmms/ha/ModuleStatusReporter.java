@@ -49,6 +49,8 @@ public class ModuleStatusReporter {
 	}
 
 	public static synchronized ModuleStatusReporter start(GmmsUtility gmmsUtility, String role, String module, String nodeId) {
+		// one process per module in the cluster: another live one holds it, this process exits (docs/共享conf按机器启动模块设计.md 4)
+		ModuleOwner.claim(module);
 		ModuleStatusReporter reporter = new ModuleStatusReporter(gmmsUtility, role, module, nodeId);
 		com.king.framework.GracefulStop.register("module status", new Runnable() {
 			public void run() {

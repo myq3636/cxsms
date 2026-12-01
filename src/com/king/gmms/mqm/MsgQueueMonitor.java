@@ -47,6 +47,8 @@ public class MsgQueueMonitor implements A2PService, QueueTimeoutInterface {
 		DatabaseStatus dbstatus = DatabaseStatus.MASTER_USED;
 		String redisStatus = "M";
 		gmmsUtility.initRedisClient(redisStatus);
+		// one process per module (docs/共享conf按机器启动模块设计.md 4)
+		com.king.gmms.ha.ModuleOwner.claim(System.getProperty("module", "MsgQueueMonitor"));
 		statusReporter = ModuleStatusReporter.start(gmmsUtility, "mqm", System.getProperty("module", "MsgQueueMonitor"),
 				gmmsUtility.getNodeId());
 		gmmsUtility.initDBManager(dbstatus);		

@@ -25,6 +25,8 @@ public abstract class AbstractClient implements A2PService {
     }
     protected boolean initSystemManagement(){
         gmmsUtility.initRedisClient("M");
+        // one process per module, before it takes any shard (docs/共享conf按机器启动模块设计.md 4)
+        com.king.gmms.ha.ModuleOwner.claim(module);
         gmmsUtility.initClientShardAssignment();
         statusReporter = ModuleStatusReporter.start(gmmsUtility, "client", module, gmmsUtility.getNodeId());
      // 初始化时启动 Client 专属的流消费者
