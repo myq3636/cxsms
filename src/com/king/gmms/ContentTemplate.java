@@ -367,6 +367,11 @@ public class ContentTemplate implements LifecycleListener {
 	 * @param isAscii
 	 * @return
 	 */
+	/** a keyword of this id exists: a block [id] of contentTemplate.cfg / portalContentTemplate.cfg, its English / UNICODE lines the patterns */
+	public boolean hasKeyword(String tplId) {
+		return ruleAscii.containsKey(tplId) || ruleUnicode.containsKey(tplId);
+	}
+
 	public boolean checkContent(GmmsMessage msg, String tplId) {
 		boolean isAscii = false;
 		if (GmmsMessage.AIC_CS_ASCII.equalsIgnoreCase(msg.getContentType())

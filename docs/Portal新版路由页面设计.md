@@ -1,6 +1,6 @@
 # Portal 新版路由页面设计
 
-> 日期：2026-12-01。状态：**设计稿，没有改代码**。第 11 节的问题都已确认；号码路由单独页面见 5.4（网关侧见《号码路由单独文件设计》），`showRoutingCompare` 的新格式见 9.1。
+> 日期：2026-12-01。状态：**已实现第一期**（第 12 节），还没在有 Portal 数据库的环境里联调。第 11 节的问题都已确认；号码路由单独页面见 5.4（网关侧见《号码路由单独文件设计》，已实现），`showRoutingCompare` 的新格式见 9.1。
 >
 > 依据：
 > - Portal 现有页面：`portal/app/html/routing.html`、`app/scripts/routing.js`、`update-routing.js`，以及 `op-routing.js`、`num-routing.js`；
@@ -453,3 +453,54 @@ A2PBackupRouting: (Priority=10,PhonePrefix=all,Relay=V9)
 | 7 | 编辑和发布权限：所有管理员，还是只有 `role=1` | 查看所有管理员，发布限 `role=1`（和同步价格一致） |
 | 8 | 第一次导入后会丢失原文件里的 `#` 注释（历史注释掉的规则） | 已确认：原文件先备份为 `.bak.{时间}`（第 8 节第 7 条）；需要保留的说明在导入后填到“备注” |
 | 9 | 号码路由改动频繁、号码多 | 已确认：网关拆出单独的号码文件，Portal 单独的号码路由页面（5.4，《号码路由单独文件设计》） |
+
+## 12. 实现（第一期）
+
+Portal 目录不在 git 里，下面的文件都在 `portal/` 下。
+
+### 12.1 文件
+
+| 部分 | 文件 |
+|---|---|
+| 建表 | `db/2026-12-01-routing-v2.sql`：`routing_rule`、`routing_rule_number`、`routing_publish`（4.2；分组列叫 `group_keys`，`groups` 是 MySQL 8 的保留字） |
+| 实体、Mapper | `quicklaunch-persistence`：`entity/RoutingRule.java`、`entity/RoutingPublish.java`、`mapper/RoutingRuleMapper.java`（+ `mapper/xml/RoutingRuleMapper.xml`）、`mapper/RoutingPublishMapper.java` |
+| 文件文本、检查 | `quicklaunch-service/.../service/routing2/RoutingText.java`（配置名、生成文件、号码每 200 个一行、解析和旧配置名转换、规范化比较）、`RuleChecker.java`（第 7 节） |
+| 网关访问 | `routing2/GatewayRedis.java`（读 `Rules`、`config:files`、`config:file`，发 reload）、`routing2/GatewayFiles.java`（SFTP 写临时文件再 `mv -f`、第一次发布 `cp -p` 备份、`_OP_` 文件改名） |
+| 服务 | `service/IRoutingV2Service.java`、`service/impl/RoutingV2ServiceImpl.java` |
+| 接口 | `quicklaunch-web/.../controller/RoutingV2Controller.java`（`/api/v1/admin/routing2/*`）；`AdminController`：旧的写接口返回 `Result.ROUTING_V1_DISABLED`（505），`/routing/showRoutingCompare` 改为 9.1 的格式（新增可选参数 `file`、`numbers`） |
+| 页面 | `app/html/routing-v2.html` + `scripts/routing-v2.js`（规则 / 通道反查 / 发布记录）、`routing-v2-edit.html` + `.js`、`number-routing-v2.html` + `.js`、`number-routing-v2-edit.html` + `.js`、共用 `scripts/routing-v2-common.js`；`scripts/desktop.js` 的菜单改指新页面，去掉“op路由配置管理”（运营商路由是规则页面的一层） |
+| 测试 | `quicklaunch-web/src/test/java/com/liugh/routing2/RoutingTextTest.java`（7 个）、`.../service/impl/RoutingV2ServiceStaticTest.java`（3 个） |
+
+### 12.2 部署
+
+1. 执行 `db/2026-12-01-routing-v2.sql`。
+2. 配置（`application-*.properties`，都有默认值）：
+
+   | 配置 | 默认 | 说明 |
+   |---|---|---|
+   | `routing.v2.redis` | `primary` | 连着网关 state Redis 的那个连接：`primary`（`spring.redis.primary.*`）或 `secondary` |
+   | `routing.v2.reload` | `redis` | `redis`：`PUBLISH channel:gmms:control RELOAD_ROUTING:-a`；`telnet`：旧方式，`reload.routing.hosts` 的 7000 端口 |
+   | `upload.routing.hosts` / `passwords` / `dst.dir` | 旧配置 | 写文件的机器；conf 用 NFS 共享时配一台即可 |
+   | `dingding.notice.url` | 旧配置 | 成本高于报价的告警 |
+
+3. 网关要先升级到支持号码文件的版本（`546e48c`），再用号码路由页面发布。
+4. 上线后每个客户第一次使用：规则页面、号码路由页面各点一次“从网关导入”，检查后发布（第一次发布要勾选“确认覆盖”，原文件备份为 `.bak.{时间}`）。
+
+### 12.3 验证
+
+- 在测试服务器 A 上用 JDK 17 `javac -source 8 -target 8` 编译新增和改动的类（不上传 `src/main/resources`）。整棵源码树因为 lombok 1.16 不能在 JDK 17 上运行而编不全；`UnitPriceResponse`（lombok `@Data`）在 A 上用一个带 getter 的同名类代替，只用于这次编译；`AdminController` 剩下的错误都是 lombok 生成的 `log` 和 `Quotation` 的 setter，和改动无关。
+- 10 个单元测试通过：配置名和级别互转、生成文件（排序、备注、模板、CCBSSID）、1.2 万个号码拆成 62 行、旧配置名转换、规范化比较、第 7 节的检查、Rules 解析成 9.1 的格式、加载结果判断。
+- 测试服务器上的 Redis 格式和代码一致：`config:effective:modules` 是 `CoreEngine1:0`，`config:files:*` 有 `routing.loadedAt`、`failedAt`，`config:file:cm:{版本}` 的块是 JSON。
+- 测试服务器上的端到端验证（2026-12-01）：没有部署整个 Portal，用一个独立的预览服务 `RoutingPreviewServer`（A 的 19528 端口，HTTP Basic：`rt` 是 role=1，`rtview` 是 role=0；数据库 `routing_preview`；页面是 `app/` 的静态文件），它直接调用新的 `RoutingV2Controller` / `RoutingV2ServiceImpl`，连测试网关的 state Redis，文件用 `upload.routing.hosts=local` 写本机的 `conf/routing`（A、B 共享）。客户和通道取网关在用的 cm.cfg，国家、运营商、单价是几行测试数据。网关先升级到 `546e48c`（旧 jar `a2p.jar.20261201c`）。
+  - 通过接口把页面的操作走了一遍，并对照网关上的文件和三个 Core（A 的 CoreEngine1，B 的 CoreEngine2、3）的 `Rules`：保存时的各项检查、按匹配顺序排列、成本告警、首次发布确认覆盖并备份原文件、各 Core 加载确认、生效状态、修改 / 删除 / 撤销、差异、手工修改检查、号码 1.2 万个的上传检查（错误行、重复、同号码同优先级冲突）、号码文件按 200 个一行发布、号码分页 / 搜索 / 只看未生效 / 导出 / 按号码查规则、`showRoutingCompare` 新格式、通道反查、旧配置名导入、默认路由文件、找不到客户时拒绝、回滚。48 项里 46 项通过；没通过的 2 项是验证脚本选错了文件（`RTMK1` 当时正被人手工使用，脚本的预期不成立，并且覆盖了它，已用备份恢复）。
+  - 验证中发现并修正：找不到客户时仍会发布出空文件（现在预览和发布都拦下：找不到客户、一条规则都没有）；回滚时丢了备注、按行拆开的号码规则没有合并回一条（`RoutingText.parseText`、号码规则合并）。
+  - 测试环境的号码文件很少时，删掉一个号码文件就超过 `ReloadCustomerMaxRemovePercent`（20%），整次 `RELOAD_ROUTING` 被拒，直到重启 Core 或把文件放回。线上号码文件多时不会遇到，但号码路由页面以后如果提供“删除整个号码文件”，要考虑这一点。
+  - 没在浏览器里点过页面；19528 端口外网没有放开（验证走 SSH 隧道）。
+
+### 12.4 和设计的差别、没做的
+
+- 发布后确认加载：不比较 Portal 和网关的时钟，而是记下 reload 前各 Core 的 `routing.loadedAt` / `failedAt`，变了就是这次 reload 的结果。
+- 关键字、内容模板是输入框（设计里的下拉要读 contentTemplate 在 Redis 里的内容，第二期）。
+- 号码的增删不能“撤销”，规则字段可以；要退回号码用“回滚到某次发布”。
+- 号码文件第一次发布时去掉客户文件里的 `A2PNumberRouting`：从网关读原文件、去掉这些行、备份后写回；失败不影响号码路由（有号码文件时它不生效）。
+- 路由试算：第二期（第 11 节问题 5）。

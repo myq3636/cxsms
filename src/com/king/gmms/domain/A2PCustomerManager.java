@@ -3305,19 +3305,60 @@ public class A2PCustomerManager implements LifecycleListener {
 		final Set<Integer> excludeOssid;
 		final Set<String> excludeSenders;
 		final String text;
+		/** SenderReplacement whose ReplaceTo is a pool (docs/发送方替换sender池设计.md), else null */
+		final SenderPool pool;
+		/** ContentReplacement (docs/通道模板替换内容透传设计.md): only for a text of one of these keywords (empty: any) */
+		Set<String> keywordIds = Collections.emptySet();
+		/** ContentReplacement: not for a text of one of these keywords */
+		Set<String> excludeKeywordIds = Collections.emptySet();
+		/** ContentReplacement: PassThrough=true, the text sent as it is */
+		boolean passThrough;
+		/** ContentReplacement: NoCodePassThrough=true, the text sent as it is when it has no code (instead of 10503) */
+		boolean noCodePassThrough;
 
-		ReplaceRule(Set<String> senders, String value, Set<Integer> excludeOssid, Set<String> excludeSenders, String text) {
+		ReplaceRule(Set<String> senders, String value, Set<Integer> excludeOssid, Set<String> excludeSenders, String text, SenderPool pool) {
 			this.senders = senders;
 			this.value = value;
 			this.excludeOssid = excludeOssid;
 			this.excludeSenders = excludeSenders;
 			this.text = text;
+			this.pool = pool;
 		}
 
 		boolean sameAs(ReplaceRule o) {
 			return java.util.Objects.equals(senders, o.senders) && excludeOssid.equals(o.excludeOssid)
-					&& excludeSenders.equals(o.excludeSenders);
+					&& excludeSenders.equals(o.excludeSenders) && keywordIds.equals(o.keywordIds)
+					&& excludeKeywordIds.equals(o.excludeKeywordIds);
 		}
+
+		/** KeywordId / ExcludeKeywordId on the text (keywords: does the text match this keyword id) */
+		boolean keywordsAllow(java.util.function.Predicate<String> keywords) {
+			if (keywords == null || keywordIds.isEmpty() && excludeKeywordIds.isEmpty()) {
+				return true;
+			}
+			if (!keywordIds.isEmpty() && keywordIds.stream().noneMatch(keywords)) {
+				return false;
+			}
+			return excludeKeywordIds.stream().noneMatch(keywords);
+		}
+	}
+
+	/** true / false (any case); anything else false, with a WARN */
+	private static boolean bool(String text, String name, String v) {
+		if (v == null || "false".equalsIgnoreCase(v)) {
+			return false;
+		}
+		if ("true".equalsIgnoreCase(v)) {
+			return true;
+		}
+		log.warn("{}: {}={} is not true or false, false is used", text, name, v);
+		return false;
+	}
+
+	private static Set<String> union(Set<String> a, Set<String> b) {
+		Set<String> u = new LinkedHashSet<String>(a);
+		u.addAll(b);
+		return u;
 	}
 
 	private static String attr(Group g, String name) {
@@ -3363,9 +3404,40 @@ public class A2PCustomerManager implements LifecycleListener {
 			String senderAddress = attr(g, "SenderAddress");
 			String ossidValue = attr(g, "Ossid");
 			String rssidValue = attr(g, "Rssid");
+			// the text conditions and the pass-through of a channel's template (docs/通道模板替换内容透传设计.md 2, 4)
+			boolean content = "TemplateId".equals(valueName);
+			boolean passThrough = content && bool(text, "PassThrough", attr(g, "PassThrough"));
+			boolean noCodePassThrough = content && bool(text, "NoCodePassThrough", attr(g, "NoCodePassThrough"));
+			Set<String> keywordIds = content ? items(attr(g, "KeywordId")) : Collections.<String>emptySet();
+			Set<String> excludeKeywordIds = content ? items(attr(g, "ExcludeKeywordId")) : Collections.<String>emptySet();
+			if (!content) {
+				for (String only : new String[] { "KeywordId", "ExcludeKeywordId", "PassThrough", "NoCodePassThrough" }) {
+					if (attr(g, only) != null) {
+						log.warn("{}: {} ignored, it is for ContentReplacement of vendorTemplateReplacement.cfg", text, only);
+					}
+				}
+			}
+			if (passThrough && value != null) {
+				log.warn("{}: PassThrough=true, the text is sent as it is, TemplateId {} not used", text, value);
+			}
+			if (passThrough) {
+				value = "";
+			}
 			if (prefixes == null || value == null || senderAddress == null || ossidValue == null || rssidValue == null) {
-				log.warn("{} not used: PhonePrefix, {}, SenderAddress, Ossid and Rssid are all needed", text, valueName);
+				log.warn("{} not used: PhonePrefix, {}{}, SenderAddress, Ossid and Rssid are all needed", text, valueName,
+						content ? " (or PassThrough=true)" : "");
 				continue;
+			}
+			Set<String> both = new LinkedHashSet<String>(keywordIds);
+			both.retainAll(excludeKeywordIds);
+			if (!both.isEmpty()) {
+				log.warn("{} not used: {} both in KeywordId and in ExcludeKeywordId, it never matches", text, both);
+				continue;
+			}
+			for (String k : keywordIds.isEmpty() && excludeKeywordIds.isEmpty() ? Collections.<String>emptySet() : union(keywordIds, excludeKeywordIds)) {
+				if (contentTpl != null && !contentTpl.hasKeyword(k)) {
+					log.warn("{}: keyword {} is not in contentTemplate.cfg, a text never matches it", text, k);
+				}
 			}
 			int ossid, rssid;
 			try {
@@ -3396,7 +3468,16 @@ public class A2PCustomerManager implements LifecycleListener {
 				log.warn("{}: ExcludeSenderAddress ignored, it is for a rule of SenderAddress=all", text);
 				excludeSenders = new HashSet<String>();
 			}
-			ReplaceRule rule = new ReplaceRule(senders, value, excludeOssid, excludeSenders, text);
+			// SenderReplacement: ReplaceTo may be a sender pool (docs/发送方替换sender池设计.md)
+			SenderPool pool = "ReplaceTo".equals(valueName) ? SenderPool.parse(value, attr(g, "PoolMode"), text) : null;
+			if (pool != null && pool.isEmpty()) {
+				continue;
+			}
+			ReplaceRule rule = new ReplaceRule(senders, value, excludeOssid, excludeSenders, text, pool);
+			rule.keywordIds = keywordIds;
+			rule.excludeKeywordIds = excludeKeywordIds;
+			rule.passThrough = passThrough;
+			rule.noCodePassThrough = noCodePassThrough;
 			Map<String, List<ReplaceRule>> byPrefix = table.computeIfAbsent(ossid + "_" + rssid, k -> new HashMap<String, List<ReplaceRule>>());
 			for (String prefix : items(prefixes)) {
 				String p = "all".equalsIgnoreCase(prefix) ? "all" : prefix;
@@ -3409,7 +3490,7 @@ public class A2PCustomerManager implements LifecycleListener {
 				}
 				rules.add(rule);
 			}
-			log.info("{} loaded (block ssid {})", text, cfg.getSSID());
+			log.info("{} loaded (block ssid {}){}", text, cfg.getSSID(), pool == null ? "" : ", sender pool " + pool);
 		}
 	}
 	
@@ -4398,13 +4479,14 @@ public class A2PCustomerManager implements LifecycleListener {
 	
 	/** senderReplacement.cfg of ssid (the customer, or the channel with SMSOptionAdvancedSenderReplacement) */
 	public void doSenderAddressReplace(int ssid, GmmsMessage msg) {
-		ReplaceRule r = byLongestPrefix(senderReplacementPrefix.get(ssid), msg);
+		ReplaceRule r = byLongestPrefix(senderReplacementPrefix.get(ssid), msg, null);
 		if (r == null) {
 			log.trace(msg, "no sender replacement rule of {}", ssid);
 			return;
 		}
-		log.debug(msg, "sender {} replaced by {}", msg.getSenderAddress(), r.text);
-		msg.setSenderAddress(r.value);
+		String to = r.pool == null ? r.value : r.pool.pick(msg);
+		log.debug(msg, "sender {} replaced by {}{}", msg.getSenderAddress(), r.text, r.pool == null ? "" : ": " + to + " of the pool " + r.pool);
+		msg.setSenderAddress(to);
 	}
 
 	/**
@@ -4412,8 +4494,11 @@ public class A2PCustomerManager implements LifecycleListener {
 	 * (docs/发送方替换排除客户设计.md 3.2): the prefixes of the recipient from the longest to the shortest, then all; for
 	 * each, the rules of this customer (Ossid) before those of every customer (Ossid=-1); in each, the rules listing the
 	 * sender, then those of SenderAddress=all, in the order written; a rule excluding the customer or the sender skipped.
+	 * keywords: for the rules of a channel's template, does the text match a keyword (KeywordId / ExcludeKeywordId,
+	 * docs/通道模板替换内容透传设计.md); null for the sender replacement.
 	 */
-	private static ReplaceRule byLongestPrefix(Map<String, Map<String, List<ReplaceRule>>> table, GmmsMessage msg) {
+	private static ReplaceRule byLongestPrefix(Map<String, Map<String, List<ReplaceRule>>> table, GmmsMessage msg,
+			java.util.function.Predicate<String> keywords) {
 		if (table == null || table.isEmpty()) {
 			return null;
 		}
@@ -4441,12 +4526,12 @@ public class A2PCustomerManager implements LifecycleListener {
 					continue;
 				}
 				for (ReplaceRule r : rules) {
-					if (r.senders != null && r.senders.contains(sender) && !r.excludeOssid.contains(ossid)) {
+					if (r.senders != null && r.senders.contains(sender) && !r.excludeOssid.contains(ossid) && r.keywordsAllow(keywords)) {
 						return r;
 					}
 				}
 				for (ReplaceRule r : rules) {
-					if (r.senders == null && !r.excludeOssid.contains(ossid) && !r.excludeSenders.contains(sender)) {
+					if (r.senders == null && !r.excludeOssid.contains(ossid) && !r.excludeSenders.contains(sender) && r.keywordsAllow(keywords)) {
 						return r;
 					}
 				}
@@ -4457,13 +4542,17 @@ public class A2PCustomerManager implements LifecycleListener {
 	
 	/** vendorTemplateReplacement.cfg of channel ssid: the template of the rule found */
 	public void doVendorTemplateReplace(int ssid, GmmsMessage msg) {
-		ReplaceRule r = byLongestPrefix(templateReplacementPrefix.get(ssid), msg);
+		ReplaceRule r = byLongestPrefix(templateReplacementPrefix.get(ssid), msg, k -> contentKeywordMatches(msg, k));
 		if (r == null) {
 			log.trace(msg, "vendor template replace not configuration.");
 			return;
 		}
+		if (r.passThrough) {
+			log.info(msg, "[VENDOR-TPL] rssid={} not replaced: pass-through by {}", ssid, r.text);
+			return;
+		}
 		log.debug(msg, "vendor template by {}", r.text);
-		doVendorTemplateRepaceByTemplateId(r.value, msg);
+		doVendorTemplateRepaceByTemplateId(r.value, msg, r.noCodePassThrough ? r.text : null);
 	}
 	
 
@@ -6097,19 +6186,18 @@ public class A2PCustomerManager implements LifecycleListener {
 	}
 	
 	public void doVendorTemplateRepaceByTemplateId(String templateId, GmmsMessage message) {
+		doVendorTemplateRepaceByTemplateId(templateId, message, null);
+	}
+
+	/** noCodePassThrough: the rule with NoCodePassThrough=true, the text then sent as it is when it has no code (else null) */
+	private void doVendorTemplateRepaceByTemplateId(String templateId, GmmsMessage message, String noCodePassThrough) {
 		//do replace Content by TemplateId in routing config	
 				try {
 					if(templateId!=null){
-						String textContent = message.getTextContent();
 						A2PCustomerInfo ocustomer = getCustomerBySSID(message.getOSsID());
-						String regex = ocustomer.getTemplatecoderegex();
-						String rex = "(?:[0-9-]){4,}";
-						if(regex!=null && !"".equalsIgnoreCase(regex)) {
-							rex = regex;
-						}						
-						Pattern p = Pattern.compile(rex);
-						  Matcher m = p.matcher(textContent);
-						 if(m.find()) {
+						// the code for $shortcode$: SMSOptionTemplateCodeRegex, SMSOptionTemplateCodeIndex (docs/模板验证码指定第几次匹配设计.md)
+						String code = ocustomer.templateCode(message.getTextContent(), message.getRecipientAddress());
+						 if(code != null) {
 							 String textContentType = null;
 							 if (GmmsMessage.AIC_CS_ASCII.equalsIgnoreCase(message.getContentType())
 									 || message.getContentType().startsWith("ISO-8859")) {
@@ -6117,7 +6205,7 @@ public class A2PCustomerManager implements LifecycleListener {
 							  }else{
 								  textContentType = GmmsMessage.AIC_CS_UCS2;
 							  }				 
-							 List<String> replaceContent = getTemplateContent(m.group(), templateId, textContentType);
+							 List<String> replaceContent = getTemplateContent(code, templateId, textContentType);
 							if (replaceContent!=null) {
 								String type = replaceContent.get(0);
 								String text = replaceContent.get(1);
@@ -6137,6 +6225,9 @@ public class A2PCustomerManager implements LifecycleListener {
 								return;
 							}
 							 
+						 }else if (noCodePassThrough != null) {
+							 log.info(message, "[VENDOR-TPL] rssid={} no code in the text, sent as it is by {}", message.getRSsID(), noCodePassThrough);
+							 return;
 						 }else {
 							 log.info(message, "do the replace content template failed, the code can't found in content [{}]", message.getTextContent());
 							 message.setStatus(GmmsStatus.TEMPLATE_FAIL);							 					

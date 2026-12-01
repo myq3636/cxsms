@@ -335,6 +335,71 @@ VT-03、VT-09 在修复前失败：较长前缀命中后只再看 `all`，不退
 | 通道侧模板（V844，块 VT844） | VT-11～15 | 同样的规则：排除客户、排除发送方、完全相同的规则、`Ossid` 写名称 |
 | 重新加载 | SR-30、VT-16 | 改了排除名单后 `senderReplacement -a` / `vendorContentRP -a` 生效 |
 
+### 4.12 验证码取第几次匹配、按国家、捕获组（2026-12-01，《模板验证码指定第几次匹配设计》）
+
+客户 R880～R894 走 V801、模板 T1（`your code is $shortcode$ ok`），R895 走 V839（通道侧模板 T1）。内容 A：`WeSing 15633 adalah kode verifikasi WeSing kamu 1234455.`；ID = 6285…，ID81 = 6281…。
+
+| ID | 配置 | 接收号码 / 内容 | 实测 |
+|---|---|---|---|
+| TC-01 | 不配 | 86，A | `15633`（和以前一样） |
+| TC-02 / 03 / 04 | `SMSOptionTemplateCodeIndex` 2 / -1 / -2 | ID，A | `1234455` / `1234455` / `15633` |
+| TC-05 / 06 | 3 / -3（只有 2 个匹配） | ID，A | 退回第一个 `15633`，日志 INFO `only 2 matches ... the first used` |
+| TC-07 | 2 | ID，`hello there` | 一个都没有：不发，DR 10503 |
+| TC-08a / 09 / 08b | `(prefix=62,value=2);(prefix=6281,value=-2);(prefix=all,value=1)` | ID / ID81 / 86，A | `1234455` / `15633`（最长前缀 6281）/ `15633`（all） |
+| TC-08c / 10 | `(prefix=62;63,value=2)` | 63 / 86，A | `1234455` / `15633`（没有规则，按 1） |
+| TC-11a / b | `abc` / `(prefix=62,value=0)` | ID，A | 加载 WARN，规则不用：`15633` |
+| TC-12 | `SMSOptionTemplateCodeRegex: kamu (\d+)` | ID，A | `1234455`（第 1 组） |
+| TC-13 | `(?:code\|kode)\D{0,10}(\d{4,8})`，-1 | `code 1111, kode 2222` | `2222` |
+| TC-14 | `\d{2} \d{2}`，2 | `order 11 22, code 33 44` | `3344`（没有组，去空格） |
+| TC-15 | `(\d+)?x` | `ax 12x` | `12`（第 1 组为空的匹配不算） |
+| TC-16 | `([0-9`（写错） | ID，A | 加载 WARN，按默认正则：`15633` |
+| TC-17 | 2，通道侧模板 | 86，A | 通道侧也取 `1234455` |
+| TC-18 | 改为 1 后 `RELOAD_CUSTOMER` | ID，A | `15633` |
+| TC-19 | 2 | `id 400-800, code 5678` | `5678`（`400-800` 算一次） |
+
+### 4.13 senderReplacement.cfg 的 sender 池（2026-12-01，《发送方替换sender池设计》）
+
+通道 V896（`SMSOptionAdvancedSenderReplacement`，按 70 拆，有重试码）、备份 V899，客户 R900（→ V896）、R898（V896，备份 V899）、R897（客户侧开 `SMSOptionAdvancedSenderReplacement`，→ V831）。这组开始时自己写 `senderReplacement.cfg`（块 S896、S899、S897）并 `RELOAD_PHONE_PREFIX`。
+
+| ID | 规则（接收号码前缀） | 实测 |
+|---|---|---|
+| SP-01 | `ReplaceTo=NEW1`（6201） | 3 条都是 NEW1（和以前一样） |
+| SP-02 | `A\|B\|C`（6202），150 条 | A 42、B 58、C 50 |
+| SP-03 | `A:90\|B:10`（6203），150 条 | A 134、B 16 |
+| SP-04 | `855%4\|BANKA`（6204），40 条 | BANKA 或 855 加 4 位数字 |
+| SP-05 | `X\|Y\|Z,PoolMode=recipient`（6205），4 个号码各 10 条 | 每个号码 10 条相同 |
+| SP-06 | 客户侧 `recipient`，客户自己分 3 段发 | 3 段同一个发送方，合并后按 70 重新拆 |
+| SP-07 | 通道侧 `random`，150 字符按 70 拆 | 3 段同一个发送方 |
+| SP-08 | `recipient`，V896 失败（2500）改走 V899（同样的池） | 改道前后发送方相同 |
+| SP-11a / b / c | `A:0\|B`、`A\|\|A\|B`、`855%x\|B` | 只剩 B / A 或 B / 只剩 B；WARN |
+| SP-12 | `A:0\|B:0` | 一项不剩，规则不用：不替换，WARN |
+| SP-13 | `PoolMode=abc` | 按 random，WARN |
+| SP-14 | 池 + `ExcludeSenderAddress=VIP1` | VIP1 不替换，其他 P 或 Q |
+| SP-15 | 改成 `NEW2\|NEW3` 后 `RELOAD_PHONE_PREFIX` | NEW2 或 NEW3 |
+
+设计里的 SP-09（从 RMQ 重发单个分段）、SP-10（DR 还原发送方）没有单独加：替换后的发送方在这两处的处理和替换成一个值时相同，已由 PR-01、PR-02 和 SR 组覆盖。
+
+### 4.14 vendorTemplateReplacement.cfg 的内容透传（2026-12-01，《通道模板替换内容透传设计》）
+
+通道 V902（有重试码）、V903（备份）、V907（`Foreword: FW:`，按 70 拆）；客户 R904、R906、R905（V902，备份 V903）。`contentTemplate.cfg` 有关键字 `[MKT]`（`English: promo`）、`[BANK]`（`English: bank`）。这组开始时自己写 `vendorTemplateReplacement.cfg`（块 VT902、VT903、VT907）并 `RELOAD_VENDOR_REPLACE`。
+
+| ID | 规则 | MT | 实测 |
+|---|---|---|---|
+| VP-01 | `TemplateId=T1` | `otp 1234` | 替换 |
+| VP-02 / 03 | 透传规则 `KeywordId=MKT,PassThrough=true` 在 T1 前 | `promo 1234` / `otp 1234` | 原样 / 替换 |
+| VP-04 | 透传规则写在 T1 后 | `promo 1234` | 替换（按写的顺序） |
+| VP-05 / 05b | `TemplateId=T1,ExcludeKeywordId=MKT`，没有别的规则 | `promo 1234` / `otp 1234` | 原样 / 替换 |
+| VP-06a / b | V903：6206 `T2,ExcludeKeywordId=BANK`，`all → T1` | `bank 1234` / `otp 1234` | T1（退到 all）/ T2 |
+| VP-07a / b | `KeywordId=BANK,TemplateId=T2`，然后 `T1` | `bank 1234` / `otp 1234` | T2 / T1 |
+| VP-08a / b | 透传规则 `Ossid=904`，然后 `T1` | R904 / R906 发 `promo 1234` | 原样 / 替换 |
+| VP-09 / 09b | `T1,NoCodePassThrough=true` | `hello no code` / `otp 1234` | 原样 / 替换 |
+| VP-10 | `T1`（没有 `NoCodePassThrough`） | `hello no code` | 不发，DR 10503 |
+| VP-11 | V907 透传 | `promo` + 150 字符 | 3 段，拼起来是 `FW:` + 原文 |
+| VP-12 | R905 走 V902（透传）失败改走 V903（没有透传） | `promo 1234` | V902 原样，V903 替换 |
+| VP-13a / b / c | `PassThrough=true` 又写 `TemplateId`；`KeywordId=MKT,ExcludeKeywordId=MKT`；`KeywordId=NOPE` | — | 透传 / 规则不用（原样）/ 不命中，下一条 T2；都有 WARN |
+| VP-14 | MKT 改成 `sale` 后 `RELOAD_CONTENT_TEMPLATE` | `promo 1234` / `sale 1234` | 替换 / 原样 |
+| VP-15 | `senderReplacement.cfg` 写 `KeywordId` | — | WARN 忽略，发送方照常替换 |
+
 ## 5. 第一版的结果（修复前）
 
 2026-11-27 上午第一版（31 项通过、13 项失败）的失败项和原因：
@@ -362,6 +427,9 @@ VT-03、VT-09 在修复前失败：较长前缀命中后只再看 `all`，不退
 | 2026-12-01 | 测试服务器，加了通道侧模板用例（4.10）并修复后单独运行 | 90 项全部通过；修复前 VT-03、VT-09 失败 |
 | 2026-12-01 | 测试服务器，加了 SR-07～13 并修复后单独运行 | 97 项全部通过；修复前 SR-08 失败 |
 | 2026-12-01 | 测试服务器，实现排除客户、排除发送方后单独运行（4.11） | 126 项全部通过 |
+| 2026-12-01 | 测试服务器，实现验证码取第几次、按国家、捕获组后单独运行（4.12），和 FunctionSyncIT 一起 | 148 项全部通过；FunctionSyncIT 77 项全部通过 |
+| 2026-12-01 | 测试服务器，实现 sender 池后单独运行（4.13），和 FunctionSyncIT、CoreContentIT 一起 | 163 项全部通过；另外两个 77、36 项全部通过 |
+| 2026-12-01 | 测试服务器，实现内容透传后单独运行（4.14） | 185 项全部通过 |
 
 ## 7. 没有覆盖到的
 

@@ -439,6 +439,12 @@ public abstract class A2PCustomerInfo {
     protected Map<String, String> drStatusMapping = new HashMap();
     protected Map<Integer, Integer> submitNotPaidStatusMapping = new HashMap();
     private String templatecoderegex;
+    /** SMSOptionTemplateCodeRegex compiled (the default when not set or wrong) */
+    private Pattern templateCodePattern = DEFAULT_TEMPLATE_CODE;
+    /** SMSOptionTemplateCodeIndex: recipient prefix ("all" for any) -> which match, 1 the first, -1 the last */
+    private Map<String, Integer> templateCodeIndex = Collections.emptyMap();
+    /** the code of a content template ($shortcode$) by default: 4 or more digits or - in a row */
+    static final Pattern DEFAULT_TEMPLATE_CODE = Pattern.compile("(?:[0-9-]){4,}");
 	public int getMCCMNCLength() {
 		return MCCMNCLength;
 	}
@@ -1735,6 +1741,8 @@ public abstract class A2PCustomerInfo {
 		this.enumIR21RoutingURL = cfg.getString("SMSOptionEnumIR21RoutingURL", "");
 		this.enumRoutingURL = cfg.getString("SMSOptionEnumRoutingURL", "");
 		this.templatecoderegex = cfg.getString("SMSOptionTemplateCodeRegex", "");
+		this.templateCodePattern = templateCodePattern(shortName, templatecoderegex);
+		this.templateCodeIndex = templateCodeIndex(shortName, cfg.getString("SMSOptionTemplateCodeIndex", ""));
 		
 		if (cfg.getString("SMSOptionSendDRBeforeOutSubmitInDC") != null) {
 			log.warn("{}: SMSOptionSendDRBeforeOutSubmitInDC is no longer supported and has no effect", shortName);
@@ -3925,6 +3933,131 @@ public abstract class A2PCustomerInfo {
 
 	public void setTemplatecoderegex(String templatecoderegex) {
 		this.templatecoderegex = templatecoderegex;
+		this.templateCodePattern = templateCodePattern(shortName, templatecoderegex);
+	}
+
+	/** SMSOptionTemplateCodeRegex compiled once; not set or wrong (WARN): the default */
+	static Pattern templateCodePattern(String customer, String regex) {
+		if (regex == null || regex.trim().isEmpty()) {
+			return DEFAULT_TEMPLATE_CODE;
+		}
+		try {
+			return Pattern.compile(regex);
+		} catch (java.util.regex.PatternSyntaxException e) {
+			log.warn("{}: SMSOptionTemplateCodeRegex {} is not a regular expression, the default {} is used: {}", customer, regex,
+					DEFAULT_TEMPLATE_CODE.pattern(), e.getDescription());
+			return DEFAULT_TEMPLATE_CODE;
+		}
+	}
+
+	/**
+	 * SMSOptionTemplateCodeIndex: "2" (every recipient) or "(prefix=62;63,value=2);(prefix=all,value=-1)"; 1 the first match,
+	 * -1 the last. A rule written wrong (no number, 0, a prefix that is no number) is left out (WARN).
+	 */
+	static Map<String, Integer> templateCodeIndex(String customer, String value) {
+		Map<String, Integer> out = new HashMap<String, Integer>();
+		if (value == null || value.trim().isEmpty()) {
+			return Collections.emptyMap();
+		}
+		value = value.trim();
+		if (value.matches("-?\\d+")) {
+			int n = Integer.parseInt(value);
+			if (n == 0) {
+				log.warn("{}: SMSOptionTemplateCodeIndex 0 is not used (1 the first match, -1 the last)", customer);
+			} else {
+				out.put(ALL_PREFIX, n);
+			}
+			return out;
+		}
+		A2PCustomerMultiValue rules = new A2PCustomerMultiValue();
+		if (!value.startsWith("(") || !rules.parseRouting(value)) {
+			log.warn("{}: SMSOptionTemplateCodeIndex {} is not used, write 2 or (prefix=62,value=2);(prefix=all,value=1)", customer, value);
+			return out;
+		}
+		for (Group g : rules.getAllGroups()) {
+			AttrPair prefix = g.getAttr("prefix"), n = g.getAttr("value");
+			int index = 0;
+			try {
+				index = n == null ? 0 : Integer.parseInt(n.getStringValue().trim());
+			} catch (NumberFormatException e) {
+				index = 0;
+			}
+			if (index == 0 || prefix == null || prefix.getStringValue() == null) {
+				log.warn("{}: SMSOptionTemplateCodeIndex rule (prefix={},value={}) is not used (prefix=..., value=a number that is not 0)",
+						customer, prefix == null ? null : prefix.getStringValue(), n == null ? null : n.getStringValue());
+				continue;
+			}
+			for (String p : prefix.getStringValue().split(";")) {
+				p = p.trim();
+				if (p.startsWith("+")) {
+					p = p.substring(1);
+				}
+				if (ALL_PREFIX.equalsIgnoreCase(p)) {
+					out.put(ALL_PREFIX, index);
+				} else if (p.matches("\\d+")) {
+					out.put(p, index);
+				} else {
+					log.warn("{}: SMSOptionTemplateCodeIndex prefix {} is not used (digits or all)", customer, p);
+				}
+			}
+		}
+		return out;
+	}
+
+	static final String ALL_PREFIX = "all";
+
+	/** which match SMSOptionTemplateCodeIndex says for the recipient: its longest prefix, else all, else 1 */
+	int templateCodeIndex(String recipient) {
+		Map<String, Integer> m = templateCodeIndex;
+		if (m.isEmpty()) {
+			return 1;
+		}
+		String r = recipient == null ? "" : recipient.startsWith("+") ? recipient.substring(1) : recipient;
+		String best = null;
+		for (String p : m.keySet()) {
+			if (!ALL_PREFIX.equals(p) && r.startsWith(p) && (best == null || p.length() > best.length())) {
+				best = p;
+			}
+		}
+		Integer n = best != null ? m.get(best) : m.get(ALL_PREFIX);
+		return n == null ? 1 : n;
+	}
+
+	/**
+	 * The code for the $shortcode$ of a content template (docs/模板验证码指定第几次匹配设计.md): the matches of
+	 * SMSOptionTemplateCodeRegex (by default 4 or more digits or -), each the first capturing group when the regex has
+	 * one (a match whose group is empty does not count); the one SMSOptionTemplateCodeIndex says for the recipient
+	 * (1 the first, -1 the last), the first when there are not that many; - and spaces removed. Null when nothing matches.
+	 */
+	public String templateCode(String text, String recipient) {
+		if (text == null) {
+			return null;
+		}
+		java.util.regex.Matcher m = templateCodePattern.matcher(text);
+		boolean group = m.groupCount() > 0;
+		List<String> found = new ArrayList<String>();
+		while (m.find()) {
+			String c = group ? m.group(1) : m.group();
+			if (c != null && !c.isEmpty()) {
+				found.add(c);
+			}
+		}
+		if (found.isEmpty()) {
+			return null;
+		}
+		int index = templateCodeIndex(recipient);
+		int i = index > 0 ? index - 1 : found.size() + index;
+		String code;
+		if (i < 0 || i >= found.size()) {
+			log.info("[TEMPLATE] {}: only {} matches for SMSOptionTemplateCodeIndex={}, the first used", shortName, found.size(), index);
+			code = found.get(0);
+		} else {
+			code = found.get(i);
+			if (log.isDebugEnabled()) {
+				log.debug("[TEMPLATE] {}: code {} = match {} of {} (SMSOptionTemplateCodeIndex={})", shortName, code, i + 1, found.size(), index);
+			}
+		}
+		return code.replace("-", "").replace(" ", "");
 	}
 
 	public Map<Integer, Integer> getSubmitNotPaidStatusMapping() {

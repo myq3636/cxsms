@@ -12,7 +12,6 @@ import java.util.Map;
 import java.util.Random;
 import java.util.TimeZone;
 import java.util.concurrent.ThreadLocalRandom;
-import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
 import com.king.framework.SystemLogger;
@@ -446,15 +445,9 @@ public class MessageProcessorThread extends RunnableMsgTask{
 		//do replace Content by TemplateId in routing config	
 		try {
 			if(whole && ctm.isContentReplace(message)){
-				String textContent = message.getTextContent();
-				String regex = ocustomer.getTemplatecoderegex();
-				String rex = "(?:[0-9-]){4,}";
-				if(regex!=null && !"".equalsIgnoreCase(regex)) {
-					rex = regex;
-				}
-				Pattern p = Pattern.compile(rex);
-				  Matcher m = p.matcher(textContent);
-				 if(m.find()) {
+				// the code for $shortcode$: SMSOptionTemplateCodeRegex, SMSOptionTemplateCodeIndex (docs/模板验证码指定第几次匹配设计.md)
+				String code = ocustomer.templateCode(message.getTextContent(), message.getRecipientAddress());
+				 if(code != null) {
 					 String textContentType = null;
 					 if (GmmsMessage.AIC_CS_ASCII.equalsIgnoreCase(message.getContentType())
 							 || message.getContentType().startsWith("ISO-8859")) {
@@ -462,7 +455,7 @@ public class MessageProcessorThread extends RunnableMsgTask{
 					  }else{
 						  textContentType = GmmsMessage.AIC_CS_UCS2;
 					  }				 
-					 List<String> replaceContent = ctm.getTemplateContent(m.group(), textContentType, message);
+					 List<String> replaceContent = ctm.getTemplateContent(code, textContentType, message);
 					if (replaceContent!=null) {
 						String type = replaceContent.get(0);
 						String text = replaceContent.get(1);
@@ -1086,19 +1079,6 @@ public class MessageProcessorThread extends RunnableMsgTask{
 		}
 		message.setStatusCode(GmmsStatus.FAIL_QUERY_DELIVERREPORT.getCode());
 		dbHandler.putMsg(message);
-	}
-	
-	public static void main(String[] args) {
-		String ab= "WeSing 15633 adalah kode verifikasi WeSing kamu1234455.";
-		String rex = "(?:[0-9-]){4,}";
-		Pattern p = Pattern.compile(rex);
-		  Matcher m = p.matcher(ab);
-		 if(m.find()){
-			 String code = m.group();
-			 code = code.replaceAll("-", "");
-			 System.out.println(code);
-		 }
-		
 	}
 
 }
