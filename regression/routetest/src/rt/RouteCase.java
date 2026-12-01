@@ -1047,6 +1047,13 @@ public final class RouteCase {
 		if (Files.exists(ga)) {
 			Files.write(Paths.get(home, "Gmms", "GmmsConfig.properties"), Files.readAllBytes(ga), StandardOpenOption.APPEND);
 			b.append(" Gmms/GmmsConfig.properties (appended)");
+			// the other machines (Gmms/ is per machine): run_case.sh made the shared file, bin/rt_gmms_apply.sh applies it
+			Path shared = Paths.get(home, "conf", "gmmsconfig", "run_case.append");
+			if (Files.exists(shared)) {
+				Files.write(shared, ("\n" + new String(Files.readAllBytes(ga), StandardCharsets.UTF_8)).getBytes(StandardCharsets.UTF_8),
+						StandardOpenOption.APPEND);
+				b.append(" conf/gmmsconfig/run_case.append").append(peersApplied(shared));
+			}
 		}
 		String cmd = p.getProperty("phase.2.reload", "").trim();
 		if (!cmd.isEmpty()) {
@@ -1054,6 +1061,25 @@ public final class RouteCase {
 			Thread.sleep(Long.parseLong(p.getProperty("phase.2.settleMs", "5000")));
 		}
 		return b.append('\n').toString();
+	}
+
+	/** waits (at most RT_WAIT_SEC, default 300 s) until each machine of RT_PEERS acknowledged the shared file's content */
+	String peersApplied(Path shared) throws Exception {
+		String peers = System.getenv("RT_PEERS");
+		if (peers == null || peers.trim().isEmpty()) return "";
+		StringBuilder md5 = new StringBuilder();
+		for (byte x : java.security.MessageDigest.getInstance("MD5").digest(Files.readAllBytes(shared))) md5.append(String.format("%02x", x));
+		long end = System.currentTimeMillis() + 1000L * Long.parseLong(System.getenv().getOrDefault("RT_WAIT_SEC", "300"));
+		StringBuilder b = new StringBuilder();
+		for (String ip : peers.trim().split("\\s+")) {
+			Path ack = shared.resolveSibling("run_case.applied." + ip);
+			while (!(Files.exists(ack) && new String(Files.readAllBytes(ack), StandardCharsets.UTF_8).trim().equals(md5.toString()))) {
+				if (System.currentTimeMillis() > end) { b.append(", ").append(ip).append(" NOT applied"); break; }
+				Thread.sleep(500);
+			}
+			if (b.indexOf(ip) < 0) b.append(", ").append(ip).append(" applied");
+		}
+		return b.toString();
 	}
 
 	boolean finished(Copy c, long now) {

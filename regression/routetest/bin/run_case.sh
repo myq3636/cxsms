@@ -16,9 +16,30 @@ RESTART=true
 MODULES=${RT_MODULES:-"CoreEngine1 CoreEngine2 CoreEngine3 MultiSmppClient1 MultiSmppClient2 MsgQueueMonitor1 MsgQueueMonitor2 MultiSmppServer1 MultiSmppServer2"}
 JAVA=${JAVA_BIN:-java}
 SAVE="$RT/.confsave"
+# Gmms/ is per machine: the lines appended to GmmsConfig also go to the shared conf/gmmsconfig/run_case.append, which
+# bin/rt_gmms_apply.sh watch on the other machines applies to theirs; RT_PEERS="ServerIP ...": wait for them
+SHARE="$A2P/conf/gmmsconfig"
+APPEND="$SHARE/run_case.append"
+
+# wait until every machine of RT_PEERS has applied run_case.append ("applied") or put its file back ("gone")
+peer_wait() {
+	local ip ack sum end
+	[ -n "${RT_PEERS:-}" ] || return 0
+	[ "$1" = applied ] && sum=$(md5sum < "$APPEND" | cut -d' ' -f1)
+	for ip in $RT_PEERS; do
+		ack="$SHARE/run_case.applied.$ip"
+		end=$(($(date +%s) + ${RT_WAIT_SEC:-300}))
+		until if [ "$1" = applied ]; then [ "$(cat "$ack" 2>/dev/null)" = "$sum" ]; else [ ! -e "$ack" ]; fi; do
+			[ "$(date +%s)" -ge "$end" ] && { echo "$ip: GmmsConfig not $1 (is bin/rt_gmms_apply.sh watch running there?)"; return 1; }
+			sleep 1
+		done
+		echo "[$(date '+%F %T')] $ip: GmmsConfig $1"
+	done
+}
 
 # conf/ files the case changes: saved first (a missing one is marked), put back on exit
 restore() {
+	[ -f "$APPEND" ] && rm -f "$APPEND" && peer_wait gone
 	[ -f "$SAVE/GmmsConfig.properties.gmms" ] && cp -p "$SAVE/GmmsConfig.properties.gmms" "$A2P/Gmms/GmmsConfig.properties" && rm -f "$SAVE/GmmsConfig.properties.gmms"
 	[ -d "$SAVE" ] || return
 	for f in "$SAVE"/*; do
@@ -57,6 +78,13 @@ cp "$CASE"/routing/*_routingInfo.cfg "$A2P/conf/routing/"
 [ -d "$CASE/conf.append" ] && for f in "$CASE"/conf.append/*; do cat "$f" >> "$A2P/conf/$(basename "$f")"; done
 [ -d "$CASE/conf.sed" ] && for f in "$CASE"/conf.sed/*; do sed -i -f "$f" "$A2P/conf/$(basename "$f")"; done
 [ -f "$CASE/gmms.append/GmmsConfig.properties" ] && { echo; cat "$CASE/gmms.append/GmmsConfig.properties"; } >> "$A2P/Gmms/GmmsConfig.properties"
+# the same lines for the other machines (also when only phase2/ appends: rt.RouteCase adds them to this file then)
+if [ -f "$SAVE/GmmsConfig.properties.gmms" ]; then
+	mkdir -p "$SHARE" && chmod 700 "$SHARE"
+	cat "$CASE/gmms.append/GmmsConfig.properties" 2>/dev/null > "$APPEND"
+	chmod 600 "$APPEND"
+	peer_wait applied || exit 2
+fi
 echo "config: cm.cfg $(grep -c '^\[' "$A2P/conf/cm.cfg") blocks, routing files: $(ls "$CASE"/routing | tr '\n' ' ')" \
 	"$( [ -d "$CASE/conf" ] && echo "conf: $(ls "$CASE/conf" | tr '\n' ' ')")$( [ -d "$CASE/conf.append" ] && echo "conf.append: $(ls "$CASE/conf.append" | tr '\n' ' ')")"
 
