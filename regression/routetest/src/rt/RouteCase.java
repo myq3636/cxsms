@@ -306,7 +306,8 @@ public final class RouteCase {
 									String label = soakLabelOf.remove(x.group());   // removed with the DR: bounded by the MTs in flight
 									if (label != null) soakLatFullBy.computeIfAbsent(label, k -> new Hist()).add(now - sent);
 								}
-								if (dr != null) soakLatDr.add(now - dr);
+								// vendor DR -> customer of the MTs after the warm-up (as latFull), those of the warm-up apart
+								if (dr != null) (sent != null ? soakLatDr : soakLatDrWarmup).add(now - dr);
 								soakFirstSeen.remove(x.group());
 							}
 							if (!noDrResp) send(0x80000005, 0, seq, new byte[] { 0 });
@@ -388,7 +389,7 @@ public final class RouteCase {
 	volatile long soakMeasureFrom;
 	final Map<String, Long> soakSentAt = new ConcurrentHashMap<>(), soakDrSentAt = new ConcurrentHashMap<>();
 	final Set<String> soakFirstSeen = ConcurrentHashMap.newKeySet();
-	final Hist soakLatMt = new Hist(), soakLatDr = new Hist(), soakLatFull = new Hist();
+	final Hist soakLatMt = new Hist(), soakLatDr = new Hist(), soakLatFull = new Hist(), soakLatDrWarmup = new Hist();
 	/** the template of each MT sent after the warm-up, and the latencies by template (a customer per template: by customer) */
 	final Map<String, String> soakLabelOf = new ConcurrentHashMap<>();
 	final Map<String, Hist> soakLatMtBy = new ConcurrentHashMap<>(), soakLatFullBy = new ConcurrentHashMap<>();
@@ -554,6 +555,7 @@ public final class RouteCase {
 		sum.append("latency after the warm-up (ms): customer submit -> vendor: ").append(percentiles(soakLatMt)).append('\n');
 		sum.append("                                vendor DR -> customer: ").append(percentiles(soakLatDr)).append('\n');
 		sum.append("                                customer submit -> customer DR: ").append(percentiles(soakLatFull)).append('\n');
+		sum.append("latency of the MTs of the warm-up (ms): vendor DR -> customer: ").append(percentiles(soakLatDrWarmup)).append('\n');
 		sum.append("MTs after the warm-up without a DR at the end: ").append(soakSentAt.size()).append('\n');
 		sum.append("latency after the warm-up by template (ms):\n");
 		for (String label : new TreeSet<>(soakLatMtBy.keySet())) {
@@ -561,7 +563,7 @@ public final class RouteCase {
 					.append(" | submit -> DR: ").append(soakLatFullBy.containsKey(label) ? percentiles(soakLatFullBy.get(label)) : "-").append('\n');
 		}
 		Files.write(out.resolve("soak.txt"), ("sent=" + sent + "\nsegments=" + segs + "\nrespOk=" + ok + "\nrespErr=" + err + "\ndr=" + soakDr.get()
-				+ "\nlatMt=" + percentiles(soakLatMt) + "\nlatDr=" + percentiles(soakLatDr) + "\nlatFull=" + percentiles(soakLatFull)
+				+ "\nlatMt=" + percentiles(soakLatMt) + "\nlatDr=" + percentiles(soakLatDr) + "\nlatDrWarmup=" + percentiles(soakLatDrWarmup) + "\nlatFull=" + percentiles(soakLatFull)
 				+ "\nnoDr=" + soakSentAt.size() + "\n").getBytes(StandardCharsets.UTF_8));
 		sum.append("RESULT: ").append(pass ? "PASS" : "FAIL").append(" (traffic; the memory verdict is added by rt.MemReport)\n");
 		Files.write(out.resolve("summary.txt"), sum.toString().getBytes(StandardCharsets.UTF_8));

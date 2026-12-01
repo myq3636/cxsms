@@ -36,7 +36,7 @@
 | 10% | 3 段长短信 |
 | 10% | 客户不回 deliver_sm_resp：DR 发送超时进 rdq，MQM 重发 |
 
-每条 MT 记三段延迟：客户提交 → 通道收到（`latMt`）、通道回 DR → 客户收到（`latDr`）、客户提交 → 客户收到 DR（`latFull`），给出 p50 / p95 / p99 / max。
+每条 MT 记三段延迟：客户提交 → 通道收到（`latMt`）、通道回 DR → 客户收到（`latDr`，2026-12-01 起和另外两段一样只算预热后发出的 MT；预热期间的另记 `latDrWarmup`）、客户提交 → 客户收到 DR（`latFull`），给出 p50 / p95 / p99 / max。
 
 ### 3.2 步骤（`bin/run_dbbacklog.sh`）
 
