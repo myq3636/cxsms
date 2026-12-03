@@ -96,7 +96,7 @@ grep -h 'MODULE-REG' /usr/local/a2p/log/CoreEngine1.log | tail -2      # [MODULE
 
 ### 2.2 每次都要做的三件事
 
-1. **模块清单**：新模块在共享的 `conf/a2p_modules.conf` 加一行，**第 10 列写目标机器的 IP**（没有 host 的行两台都不会起）。删掉的模块在 `REMOVED` 之后把这行启用列改成 0 或注释掉。
+1. **模块清单**：新模块在共享的 `conf/a2p_modules.conf` 加一行，**第 10 列写目标机器的 IP**（没有 host 的行两台都不会起）。删掉的模块在 `REMOVED` 之后把这行注释掉（2.5）。
 2. **GmmsConfig 按名字的项**：新 Server、Client 要有自己的 `{模块名}.*` 项（第 5、7 节），启动前加进 GmmsConfig。**GmmsConfig 每台一份，两台都要加**（在一台加，`a2pGmmsConfig.sh check`，另一台 `pull` 再 `check`）。加新 key 不影响正在运行的模块。
 3. **分片写回配置**：`a2pctl resume` 结束时打印 `CoreShard.*` / `ClientShard.*` 行，改进 GmmsConfig，**两台都改**（同上，改一台后 `pull`）。Redis 里的值优先，所以不改也能跑，但以后关掉注册表、或 Redis 数据丢了时会按文件分配。
 
@@ -122,6 +122,49 @@ $C hgetall module:drain:<模块>                                                
 ### 2.4 迁移要多久
 
 `TotalShards=64`。一次迁一个分片，每个最多等 `ModuleShardConfirmSeconds`（30 秒）确认，分片之间隔 `ModuleShardIntervalSeconds`（10 秒），通常每个十几秒。例：3 个 Core 加到 4 个约迁 16 个分片，**约 5～10 分钟**；2 个 Client 加到 3 个约迁 21 个分片。迁移期间被迁的分片有十几秒的积压，迁完消化。
+
+### 2.5 删除模块后的清理（每次 `REMOVED` 之后都要做）
+
+**为什么必须清理**：`a2pctl` 只改 Redis（注册表状态 `REMOVED`、删掉 `system:{core|client}:shards:{模块}`），**不改任何文件**。文件里留着的东西会让这个模块被重新拉起来，而且是带着旧分片起来：
+
+- `conf/a2p_modules.conf` 里这一行还启用着，所在机器以后任何一次不带参数的 `a2pStart.sh`（例如整机重启后恢复）都会把它起来；
+- 被删的模块重新启动时，注册表会把它改回 `ACTIVE`（日志 WARN `[MODULE-REG] X was removed and is started again: ACTIVE`），Redis 里已经没有它的分片，它就按 GmmsConfig 的 `CoreShard.{模块}` / `ClientShard.{模块}` 取分片。这一行还在的话，这些分片已经分给了别的模块，**两个模块读同一批分片**（`[SHARD-CHECK] WARN ... owned by more than one node`），可能重复外发；同时 Client 个数变了，各通道连接数重新平分。
+
+**步骤**（例：已删除 CoreEngine4，在 A 上；Client、Server 同样做，差别见表后）：
+
+```bash
+# 1. 确认已经 REMOVED、进程已停
+a2pctl status | grep CoreEngine4                                   # REMOVED
+ps -C java -o args= | grep -c '[-]Dmodule=CoreEngine4 '            # 0（在它所在的机器上）
+# 2. 模块清单（共享，A 上改一次）：注释掉这一行，保留作记录
+cp -p /usr/local/a2p/conf/a2p_modules.conf /usr/local/a2p/conf/a2p_modules.conf.bak.$(date +%Y%m%d)_rm
+sed -i 's/^1|CoreEngine4|/#1|CoreEngine4|/' /usr/local/a2p/conf/a2p_modules.conf
+/usr/local/a2p/bin/a2pStart.sh --dry-run | grep -c CoreEngine4     # 0：两台都不会再起它
+# 3. GmmsConfig（每台一份，两台都改）：删掉它的分片行和按名字的项，其余模块的分片按 resume 最后打印的改
+G=/usr/local/a2p/Gmms/GmmsConfig.properties; cp -p $G $G.bak.$(date +%Y%m%d)_rm
+sed -i '/^CoreShard\.CoreEngine4[ =]/d; /^CoreEngine4\./d' $G
+grep -E '^(CoreShard|ClientShard)\.' $G                            # 和 resume 打印的一致，覆盖 0-63、不重叠
+/usr/local/a2p/bin/a2pGmmsConfig.sh check                          # A；然后 B 上 pull 172.19.4.38、check
+# 4. Redis 里不该还有它的分片值和运行标记
+$C get system:core:shards:CoreEngine4                              # (nil)，a2pctl 已删
+$C get system:module:owner:CoreEngine4                             # (nil)，正常停止时删除；kill -9 后 60 秒内过期
+$C --scan --pattern 'system:shards:*:CoreEngine4:*'                # 空，心跳停后自动过期
+# 5. 检查：所有模块 [MODULE-REG] version 一致；[SHARD-CHECK] 没有 ERROR / WARN，shard owners 里没有 CoreEngine4
+grep -h 'SHARD-CHECK' /usr/local/a2p/log/CoreEngine1.log | tail -2
+```
+
+| 被删的模块 | 第 3 步 GmmsConfig 要删的 | 另外要做的 |
+|---|---|---|
+| Core | `CoreShard.{模块}`、`{模块}.*` | — |
+| SMPP Client | `ClientShard.{模块}`、`{模块}.SenderNumber` 等 `{模块}.*` | 看剩下的 Client 到各通道的连接数（按新的 Client 个数平分）没超过供应商限制 |
+| SMPP Server | `{模块}.Port`、`.SystemId`、`.SenderNumber` 等 `{模块}.*`（没有分片行） | 负载均衡里已摘掉；关掉它的端口（安全组）；cm.cfg 里客户的 `SmppServerModules` 不再写它，改了的话 `RELOAD_CUSTOMER` |
+| MQM | `{模块}.*`（如果有） | 至少留一个 MQM |
+
+- GmmsConfig 改完**不用发 `RELOAD_GMMS_CONFIG`**：运行中的模块按 Redis 里的分片值工作，文件是给以后重启、或关掉注册表时用的。
+- **不要手工删** Redis 的 `system:module:{模块}`（注册表里这个模块的记录）：它保存 `REMOVED` 和删除时间，用来在 `ModuleIndexRetainHours`（24 小时）内挡住同类模块用同一个编号。
+- 日志（`log/{模块}*.log`、`bin/{模块}.out`）和 `run/{模块}.pid` 可以留着，按日志的保留规则清理。
+
+**已经被误启动了怎么办**（看到 `was removed and is started again`）：马上在它所在的机器 `a2pStop.sh 模块`，进程一停它的心跳和 `system:shards:*` 就会过期，重叠随之消失；再做上面第 2、3 步，防止又被起来。它在注册表里此时是 `ACTIVE`，用 `a2pctl remove 模块 --force --dry-run` 看计划，确认不会再动其他模块的分片后去掉 `--dry-run` 执行，回到 `REMOVED`（这条恢复路径没有在测试环境验证过，执行前先 `a2pctl status` 核对）。
 
 ## 3. 增加 Core（例：CoreEngine4 放在 A）
 
@@ -151,7 +194,7 @@ a2pctl remove CoreEngine4                    # DRAINING → 迁分片 → WAIT_I
 a2pctl resume                                # REMOVED；打印 delete CoreShard.CoreEngine4
 ```
 
-然后：两台的 GmmsConfig 按打印改 `CoreShard.*`、删掉 `CoreShard.CoreEngine4`；清单里这一行启用列改 0。删掉的名字（编号 4）24 小时内（`ModuleIndexRetainHours`）不能被另一个同类、编号 4 的名字复用。
+然后**按 2.5 清理**：清单里注释掉这一行；两台的 GmmsConfig 按打印改 `CoreShard.*`、删掉 `CoreShard.CoreEngine4` 和 `CoreEngine4.*`。删掉的名字（编号 4）24 小时内（`ModuleIndexRetainHours`）不能被另一个同类、编号 4 的名字复用。
 
 ## 5. 增加 SMPP Client（例：MultiSmppClient3 放在 B）
 
@@ -185,6 +228,8 @@ a2pctl remove MultiSmppClient3      # 迁分片 → WAIT_WINDOW（等发送窗�
 /usr/local/a2p/bin/a2pStop.sh MultiSmppClient3          # 在 B 上
 a2pctl resume                       # REMOVED
 ```
+
+然后**按 2.5 清理**（清单注释掉这一行；两台 GmmsConfig 删掉 `ClientShard.MultiSmppClient3`、`MultiSmppClient3.*`，其余 `ClientShard.*` 按打印改）。
 
 连接断开后，供应商会把这些消息的 DR 从其他 Client 的连接送回。剩下的 Client 会按新的 `ACTIVE` 数增加连接（2 个 Client 时 `SessionNumber=3` 实际是 2+2=4）。
 
@@ -227,6 +272,8 @@ a2pctl resume                              # DR 流已空：REMOVED；还有 DR�
 a2pctl drain-dr MultiSmppServer3 --dry-run && a2pctl drain-dr MultiSmppServer3 && a2pctl resume
 ```
 
+然后**按 2.5 清理**（清单注释掉这一行；两台 GmmsConfig 删掉 `MultiSmppServer3.*`；关端口；检查客户的 `SmppServerModules`）。
+
 断开期间：同时连两个 Server 的客户，DR 改发到另一个 Server；只连这一个的客户，重连前 DR 还在这个 Server 的流里，断开后回 Core（11005）、重连后重发，不丢。会话多时断开全部要 `会话数 × 1 秒`。
 
 ## 9. 把模块从一台机器挪到另一台
@@ -235,7 +282,7 @@ a2pctl drain-dr MultiSmppServer3 --dry-run && a2pctl drain-dr MultiSmppServer3 &
 
 1. 第 3 节加 CoreEngine4（host = A），`resume` 到 `ACTIVE`；
 2. 第 4 节删 CoreEngine3；
-3. 两台 GmmsConfig 的 `CoreShard.*` 按最后一次打印改；清单里 CoreEngine3 启用列改 0。
+3. 按 2.5 清理 CoreEngine3（清单注释掉这一行，两台 GmmsConfig 删掉 `CoreShard.CoreEngine3`、其余 `CoreShard.*` 按最后一次打印改）。
 
 任何时刻都有 3 个以上 `ACTIVE` 的 Core。Server 挪机器同理，但客户地址要变，按第 7、8 节加负载均衡步骤。
 
@@ -252,6 +299,8 @@ a2pctl drain-dr MultiSmppServer2 --dry-run
 a2pctl drain-dr MultiSmppServer2
 a2pctl remove MultiSmppServer2 --force
 ```
+
+删除后同样**按 2.5 清理**；`--force` 删除的模块进程已经不在，但清单和 GmmsConfig 里的行还在，不清理的话那台机器恢复时会把它带着旧分片拉起来。
 
 只是想重新起来就不用删：在原机器 `a2pStart.sh 模块`（本机已死进程留下的 `system:module:owner` 标记会被直接接管）；在另一台机器起要等标记过期（60 秒）并加 `--any-host`。
 
@@ -360,6 +409,7 @@ stream 按 `分片 % 主库数` 放在主库上，个数一变，同一个分片
 |---|---|---|---|
 | 1 | 新模块清单行没写 host | 两台都不启动（`has no host ...: not started on any machine`） | 第 10 列写目标 IP |
 | 2 | 新 Server / Client 没加按名字的配置 | Server 没有端口、启动失败；Client 用默认线程数 | 启动前加 `{模块名}.*`（第 5、7 节） |
+| 3a | 删除模块后没清理清单和 GmmsConfig | 那台机器以后不带参数 `a2pStart.sh`（整机重启恢复时）把它起来：注册表改回 `ACTIVE`，按 GmmsConfig 里残留的 `CoreShard` / `ClientShard` 取分片，和接手的模块重叠，可能重复外发 | 每次 `REMOVED` 后按 2.5 清理；误启动按 2.5 最后一段处理 |
 | 3 | `resume` 打印的分片没写回 GmmsConfig | 平时没问题；关注册表或 Redis 的 `system:*:shards:*` 丢了后，按文件分配，和实际不一致 | 每次 `resume` 后改两台的 GmmsConfig |
 | 4 | 加 Client 后通道连接数超过供应商限制 | 供应商拒绝 bind 或限流 | `--dry-run` 看清；先改 `SessionNumber` |
 | 5 | 加 Client 后通道总外发 TPS 上升 | 供应商侧超速 | 限速按连接 / 节点算，先调 `SMSOptionOutgoingThrottlingNum` |
