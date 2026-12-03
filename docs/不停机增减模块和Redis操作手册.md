@@ -46,14 +46,14 @@
 
 ### 1.2 `a2pctl` 命令
 
-在 A 或 B 上都能运行（读本机的 GmmsConfig，共享的 cm.cfg、`a2p_modules.conf`；所以两台的 GmmsConfig 要一致，先 `a2pGmmsConfig.sh check`）。写成脚本 `/usr/local/a2p/bin/a2pctl.sh`（两台各放一份）：
+在 A 或 B 上都能运行（读本机的 GmmsConfig，共享的 cm.cfg、`a2p_modules.conf`；所以两台的 GmmsConfig 要一致，先 `a2pGmmsConfig.sh check`）。脚本在仓库 `tools/a2p-bin/a2pctl.sh`，两台的 `/usr/local/a2p/bin/` 各放一份（和 `a2pStart.sh` 等一起拷，《两台机器全新部署手册》）：
 
 ```bash
-#!/bin/bash
-A2P_HOME="${A2P_HOME:-/usr/local/a2p}"
-exec java -Da2p_home=$A2P_HOME/ -Dlog4j.configurationFile=$A2P_HOME/conf/log4j2.xml \
-  -cp "$A2P_HOME/Gmms/WEB-INF/lib/*" com.king.gmms.ha.A2pCtl "$@"
+/usr/local/a2p/bin/a2pctl.sh status
+/usr/local/a2p/bin/a2pctl.sh add CoreEngine5 --node-id 2 --dry-run
 ```
+
+它用 `com.king.gmms.ha.A2pCtl`（在 `a2p.jar` 里），`-Xmx256m`，结果打印到屏幕，过程日志写 `log/A2pCtl.log`。不带参数只打印用法。工具本身不检查 `ModuleRegistryEnable`，注册表没开时不要用 `add`、`remove`。
 
 下文写成 `a2pctl`。同一时间只能有一个操作（Redis 锁 `system:modules:lock`），另一台上同时跑会被拒绝并显示谁在操作。
 
