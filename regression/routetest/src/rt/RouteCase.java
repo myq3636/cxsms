@@ -459,13 +459,15 @@ public final class RouteCase {
 		Path phases = System.getenv("RT_MEMDIR") == null ? out.resolve("phases.txt") : Paths.get(System.getenv("RT_MEMDIR"), "phases.txt");
 		List<String> users = new ArrayList<>(new TreeSet<>(customers.keySet()));
 		// soak.binds: binds per customer (the first is customers.get(user), re-bound by soak.reconnectSec), round robin;
-		// all bound before the load starts (its rate counts from the start: binds made after it came out as a burst)
+		// customer.{user}.binds for one of them; all bound before the load starts (its rate counts from the start: binds
+		// made after it came out as a burst)
 		int binds = Integer.parseInt(p.getProperty("soak.binds", "1").trim());
 		Map<String, List<Customer>> extra = new HashMap<>();
 		List<Customer> binders = new ArrayList<>();
 		for (String u : users) {
 			List<Customer> l = new ArrayList<>();
-			for (int i = 1; i < binds; i++) l.add(new Customer(u));
+			int mine = Integer.parseInt(p.getProperty("customer." + u + ".binds", String.valueOf(binds)).trim());
+			for (int i = 1; i < mine; i++) l.add(new Customer(u));
 			extra.put(u, l);
 			binders.addAll(l);
 		}
@@ -937,6 +939,8 @@ public final class RouteCase {
 		List<Spec> specs2 = specs(p, "mt2.", 2, caseId, runId);
 		List<Spec> all = new ArrayList<>(specs); all.addAll(specs2);
 		for (Spec s : all) customers.computeIfAbsent(s.customer, Customer::new);
+		// customers.idle=u1,u2,...: bound (and kept bound) but sending nothing: many accounts, the traffic on a few
+		for (String u : p.getProperty("customers.idle", "").split(",")) if (!u.trim().isEmpty()) customers.computeIfAbsent(u.trim(), Customer::new);
 		bindAll(p, new ArrayList<>(customers.values()));                    // customer.{user}.port: another Server
 		if (all.isEmpty()) Thread.sleep(Long.parseLong(p.getProperty("mt.settleMs", "5000")));
 

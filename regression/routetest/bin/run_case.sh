@@ -3,7 +3,8 @@
 #   run_case.sh CASE_DIR [--no-restart]
 # 1. config: conf/cm.cfg = base/cm.cfg + CASE_DIR/cm.extra.cfg; conf/routing/RT*_routingInfo.cfg = CASE_DIR/routing/;
 #    CASE_DIR/conf/* replace, CASE_DIR/conf.append/* are appended to, CASE_DIR/conf.sed/* are sed scripts run on the files of conf/ (put back when the case ends,
-#    also the ones phase2/conf/ replaces)
+#    also the ones phase2/conf/ replaces). conf/cm.cfg and conf/routing/RT*_routingInfo.cfg are put back too: the
+#    gateway may be in use with its own (2026-12-03: a case had replaced them for good)
 # 2. restart the a2p modules (or, with --no-restart, keep them running)
 # 3. rt.RouteCase plays the vendors and the customers and checks every MT; result in CASE_DIR/result/{time}/
 #    (a case with soak.durationSec: steady traffic, bin/memwatch.sh samples, rt.MemReport judges the memory)
@@ -42,8 +43,13 @@ restore() {
 	[ -f "$APPEND" ] && rm -f "$APPEND" && peer_wait gone
 	[ -f "$SAVE/GmmsConfig.properties.gmms" ] && cp -p "$SAVE/GmmsConfig.properties.gmms" "$A2P/Gmms/GmmsConfig.properties" && rm -f "$SAVE/GmmsConfig.properties.gmms"
 	[ -d "$SAVE" ] || return
+	# the routing files the case replaced: the ones there before, none of the case's
+	if [ -f "$SAVE/routing/.saved" ]; then
+		rm -f "$A2P"/conf/routing/RT*_routingInfo.cfg
+		for f in "$SAVE"/routing/*_routingInfo.cfg; do [ -e "$f" ] && cp -p "$f" "$A2P/conf/routing/"; done
+	fi
 	for f in "$SAVE"/*; do
-		[ -e "$f" ] || continue
+		[ -f "$f" ] || continue
 		n=$(basename "$f")
 		case "$n" in
 			*.missing) rm -f "$A2P/conf/${n%.missing}" ;;
@@ -54,7 +60,10 @@ restore() {
 	echo "[$(date '+%F %T')] conf files put back"
 }
 restore   # left over by a case that was killed
-mkdir -p "$SAVE"
+mkdir -p "$SAVE/routing"
+cp -p "$A2P/conf/cm.cfg" "$SAVE/cm.cfg"
+for f in "$A2P"/conf/routing/RT*_routingInfo.cfg; do [ -e "$f" ] && cp -p "$f" "$SAVE/routing/"; done
+touch "$SAVE/routing/.saved"
 for d in conf conf.append conf.sed phase2/conf; do
 	[ -d "$CASE/$d" ] || continue
 	for f in "$CASE/$d"/*; do

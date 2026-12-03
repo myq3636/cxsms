@@ -16,10 +16,13 @@ import redis.clients.jedis.resps.ScanResult;
  * come back, each module its own process. Every MT goes out once and every DR comes back once; the streams of both
  * shards are on their own master; at the end nothing is left on any master (backlog, attempt markers, send markers,
  * outbox entries). Masters: submit 16379 + 16382, report 16379 + 16383 (run.sh starts them).
+ * -Dmm.masters=3: three submit and three report masters (16379, 16382, 16383), TotalShards 120 and 12 shards an ssid (docs/分片与Redis主库个数重新设计.md): each stream on the master instanceOf
+ * names, the 12 shards of the customer 4 on each master, a result and the DR it acks on one master.
  */
 public class MultiMasterIT extends ItSupport {
 	static final int VPORT = 17815, SPORT = 17816, N = 40;
 	static final String S = "MultiSmppServer1", C = "CoreEngine1", K = "MultiSmppClient1";
+	static final int M = Integer.getInteger("mm.masters", 2);
 
 	/** keys matching pattern on one Redis */
 	static Set<String> keys(Jedis j, String pattern) {
@@ -49,12 +52,21 @@ public class MultiMasterIT extends ItSupport {
 		return out;
 	}
 
+	static boolean all(boolean[] b) {
+		for (boolean x : b) if (!x) return false;
+		return true;
+	}
+
 	public static void main(String[] a) throws Exception {
 		home = System.getProperty("a2p_home");
 		Path gc = Paths.get(home + "Gmms/GmmsConfig.properties");
-		Files.write(gc, (new String(Files.readAllBytes(gc), "UTF-8")
-				+ "\nRedis_submit_masters=127.0.0.1:16379,127.0.0.1:16382\nRedis_submit_slaves=127.0.0.1:16379,127.0.0.1:16382\n"
-				+ "Redis_report_masters=127.0.0.1:16379,127.0.0.1:16383\nRedis_report_slaves=127.0.0.1:16379,127.0.0.1:16383\n").getBytes("UTF-8"));
+		String masters = M == 3
+				? "\nRedis_submit_masters=127.0.0.1:16379,127.0.0.1:16382,127.0.0.1:16383\nRedis_submit_slaves=127.0.0.1:16379,127.0.0.1:16382,127.0.0.1:16383\n"
+						+ "Redis_report_masters=127.0.0.1:16379,127.0.0.1:16382,127.0.0.1:16383\nRedis_report_slaves=127.0.0.1:16379,127.0.0.1:16382,127.0.0.1:16383\n"
+						+ "TotalShards=120\nMyShards=0-119\nStreamShardsDefault=12\n"
+				: "\nRedis_submit_masters=127.0.0.1:16379,127.0.0.1:16382\nRedis_submit_slaves=127.0.0.1:16379,127.0.0.1:16382\n"
+						+ "Redis_report_masters=127.0.0.1:16379,127.0.0.1:16383\nRedis_report_slaves=127.0.0.1:16379,127.0.0.1:16383\n";
+		Files.write(gc, (new String(Files.readAllBytes(gc), "UTF-8") + masters).getBytes("UTF-8"));
 		Path cm = Paths.get(home + "conf/cm.cfg");
 		Files.write(cm, (new String(Files.readAllBytes(cm), "UTF-8")
 				+ "\n[CUST8891]\nCCBSSID: 8891\nA2PPlayerType: operator\nProtocol: SMPP\nConnectionType: MC\nWindowSize: 100\n"
@@ -65,23 +77,41 @@ public class MultiMasterIT extends ItSupport {
 		Jedis s2 = new Jedis("127.0.0.1", 16382), r2 = new Jedis("127.0.0.1", 16383);
 		s2.flushAll();
 		r2.flushAll();
+		Jedis[] submitM = null, reportM = null;
 		FakeSmsc smsc = new FakeSmsc(VPORT);
 		FakeSmsc.Account v = smsc.account("u81");
 		try {
 			boot();
 			RedisClient rc = RedisClient.getInstance();
-			check(rc.submitMqCount() == 2 && rc.reportMqCount() == 2, "MM-00a 2 submit and 2 report MQ masters: " + rc.submitMqCount() + "/" + rc.reportMqCount());
-			check(RedisClient.instanceOf("stream:mt:pending:8891:0", 2) == 0 && RedisClient.instanceOf("stream:mt:pending:8891:1", 2) == 1
-					&& RedisClient.instanceOf("stream:dr:pending:8891:" + S + ":1", 2) == 1 && RedisClient.instanceOf("stream:core:hold:81", 2) == 0
-					&& RedisClient.instanceOf("stream:mt:routed:81:1", 1) == 0,
-					"MM-00b a sharded stream on master shard % masters, a hold stream on master 0, one master: always 0");
+			submitM = M == 3 ? new Jedis[] { jedis, s2, r2 } : new Jedis[] { jedis, s2 };
+			reportM = M == 3 ? new Jedis[] { jedis, s2, r2 } : new Jedis[] { jedis, r2 };
+			check(rc.submitMqCount() == M && rc.reportMqCount() == M, "MM-00a " + M + " submit and " + M + " report MQ masters: " + rc.submitMqCount() + "/" + rc.reportMqCount());
+			if (M == 3) {
+				// the 12 shards of the customer: 4 on each master; its result and DR streams of a shard on one master
+				Set<Integer> shards = new TreeSet<>();
+				for (int i = 0; i < 3000 && shards.size() < 12; i++) shards.add(com.king.gmms.messagequeue.ShardHash.of(8891, "8891_X_" + i, 120));
+				int[] per = new int[3];
+				boolean together = true;
+				for (int g : shards) {
+					per[RedisClient.instanceOf("stream:mt:pending:8891:" + g, 3)]++;
+					together &= RedisClient.instanceOf("stream:core:results:8891:" + g, 3) == RedisClient.instanceOf("stream:dr:pending:8891:" + S + ":" + g, 3);
+				}
+				check(shards.size() == 12 && per[0] == 4 && per[1] == 4 && per[2] == 4 && together,
+						"MM-00b TotalShards 120: the 12 shards " + shards + " of the customer 4 on each of 3 masters " + Arrays.toString(per)
+								+ "; its result and DR stream of a shard on one master; a hold stream on master 0: "
+								+ (RedisClient.instanceOf("stream:core:hold:81", 3) == 0));
+			} else check(RedisClient.instanceOf("stream:mt:pending:8891:0", 2) != RedisClient.instanceOf("stream:mt:pending:8891:1", 2)
+					&& RedisClient.instanceOf("stream:dr:pending:8891:" + S + ":1", 2) == RedisClient.instanceOf("stream:core:results:8891:1", 2)
+					&& RedisClient.instanceOf("stream:core:hold:81", 2) == 0 && RedisClient.instanceOf("stream:mt:routed:81:1", 1) == 0,
+					"MM-00b TotalShards 2: the two shards of the customer on the two masters, its result and DR stream of a shard on one, "
+							+ "a hold stream on master 0, one master: always 0");
 			// MM-00c the parts of a long message wait on the submit master of their group, not on the state Redis
 			{
 				com.king.gmms.processor.RedisCsmReassembler csm = com.king.gmms.processor.RedisCsmReassembler.getInstance();
-				Jedis[] submit = { jedis, s2 };
-				boolean[] seen = new boolean[2];
+				Jedis[] submit = submitM;
+				boolean[] seen = new boolean[M];
 				boolean placed = true;
-				for (int ref = 1; ref <= 40 && !(seen[0] && seen[1]); ref++) {
+				for (int ref = 1; ref <= 60 && !all(seen); ref++) {
 					com.king.message.gmms.GmmsMessage seg = new com.king.message.gmms.GmmsMessage();
 					seg.setOSsID(8891);
 					seg.setSenderAddress("MMCSM");
@@ -92,15 +122,15 @@ public class MultiMasterIT extends ItSupport {
 					seg.setMsgID("MMCSM" + ref);
 					seg.setMessageType(com.king.message.gmms.GmmsMessage.MSG_TYPE_SUBMIT);
 					String key = csm.buildKey(seg);
-					int at = com.king.gmms.messagequeue.ShardHash.of(key, 2);
+					int at = com.king.gmms.messagequeue.ShardHash.of(key, M);
 					boolean stored = csm.storeSegment(seg, "MM-00c").isIncomplete();
-					placed &= stored && submit[at].exists(key) && submit[at].zscore("csm:index", key) != null
-							&& !submit[1 - at].exists(key);
+					placed &= stored && submit[at].exists(key) && submit[at].zscore("csm:index", key) != null;
+					for (int j = 0; j < M; j++) if (j != at) placed &= !submit[j].exists(key);
 					seen[at] = true;
 					csm.complete(seg);
 					placed &= !submit[at].exists(key) && submit[at].zscore("csm:index", key) == null;
 				}
-				check(placed && seen[0] && seen[1], "MM-00c long message parts on the submit master of their group (both masters used), "
+				check(placed && all(seen), "MM-00c long message parts on the submit master of their group (all masters used), "
 						+ "with its csm:index there; finished: gone");
 			}
 
@@ -126,14 +156,16 @@ public class MultiMasterIT extends ItSupport {
 				synchronized (v.submits) { for (FakeSmsc.Submit x : v.submits) dests.add(x.dest); }
 				check(v.submits.size() == N && dests.size() == N, "MM-05 each MT sent to the vendor once: " + v.submits.size() + " submits, " + dests.size() + " recipients");
 
-				List<String> pendingStreams0 = new ArrayList<>(), pendingStreams1 = new ArrayList<>();
-				for (String k : jedis.smembers("idx:streams")) if (k.startsWith("stream:mt:")) pendingStreams0.add(k);
-				for (String k : s2.smembers("idx:streams")) if (k.startsWith("stream:mt:")) pendingStreams1.add(k);
-				System.out.println("INFO submit master 0: " + pendingStreams0 + ", master 1: " + pendingStreams1);
-				boolean spread = !pendingStreams0.isEmpty() && !pendingStreams1.isEmpty();
-				for (String k : pendingStreams0) spread &= k.endsWith(":0");
-				for (String k : pendingStreams1) spread &= k.endsWith(":1");
-				check(spread, "MM-06 the MT streams of shard 0 on submit master 0, of shard 1 on master 1");
+				boolean spread = true;
+				for (int j = 0; j < M; j++) {
+					List<String> mine = new ArrayList<>();
+					for (String k : submitM[j].smembers("idx:streams")) if (k.startsWith("stream:mt:")) mine.add(k);
+					System.out.println("INFO submit master " + j + ": " + mine);
+					spread &= !mine.isEmpty();
+					for (String k : mine) spread &= RedisClient.instanceOf(k, M) == j;
+				}
+				check(spread, "MM-06 the MT streams on every submit master, each on the master instanceOf names"
+						+ " (round the masters by the rank among the ssid's shards)");
 
 				// the vendor DRs, one per MT; the customer gets each once
 				List<FakeSmsc.Submit> sent;
@@ -156,12 +188,17 @@ public class MultiMasterIT extends ItSupport {
 				Pdu extra = ServerFuncIT.nextDeliver(r, 1500);
 				check(drCount == N && drFor.size() == N && extra == null, "MM-07 the customer got " + drCount + " DRs, for " + drFor.size() + " MTs, none twice");
 
-				List<String> report0 = new ArrayList<>(), report1 = new ArrayList<>();
-				for (String k : jedis.smembers("idx:streams")) if (k.startsWith("stream:core:results") || k.startsWith("stream:dr:pending")) report0.add(k);
-				for (String k : r2.smembers("idx:streams")) if (k.startsWith("stream:core:results") || k.startsWith("stream:dr:pending")) report1.add(k);
-				System.out.println("INFO report master 0: " + report0 + ", master 1: " + report1);
-				check(!report0.isEmpty() && !report1.isEmpty(), "MM-08 results and DR streams on both report masters");
+				boolean reportSpread = true;
+				for (int j = 0; j < M; j++) {
+					List<String> mine = new ArrayList<>();
+					for (String k : reportM[j].smembers("idx:streams")) if (k.startsWith("stream:core:results") || k.startsWith("stream:dr:pending")) mine.add(k);
+					System.out.println("INFO report master " + j + ": " + mine);
+					reportSpread &= !mine.isEmpty();
+					for (String k : mine) reportSpread &= RedisClient.instanceOf(k, M) == j;
+				}
+				check(reportSpread, "MM-08 results and DR streams on every report master, each on the master instanceOf names");
 
+				// jedis, s2 and r2 hold every master of both modes
 				boolean drained = waitFor(() -> backlog(jedis) == 0 && backlog(s2) == 0 && backlog(r2) == 0
 						&& leftovers(jedis).isEmpty() && leftovers(s2).isEmpty() && leftovers(r2).isEmpty(), 20000);
 				check(drained, "MM-09 nothing left: backlog " + backlog(jedis) + "/" + backlog(s2) + "/" + backlog(r2) + ", markers and outbox "

@@ -25,6 +25,7 @@ Batch6IT it.Batch6IT it
 AttemptBatchIT it.AttemptBatchIT it
 ThrottleSyncIT it.ThrottleSyncIT it
 MultiMasterIT it.MultiMasterIT it
+MultiMaster3IT it.MultiMasterIT it -Dmm.masters=3
 Batch7IT it.Batch7IT it
 ClientBatch1IT it.ClientBatch1IT it
 ClientMarkerBatchIT it.ClientMarkerBatchIT it

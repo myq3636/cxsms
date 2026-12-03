@@ -102,7 +102,7 @@ public final class DrLookup {
 		return PREFIX + outMsgId;
 	}
 
-	/** the report MQ master of a Core shard (shard % masters, as the sharded streams): its DR scheduling data */
+	/** the report MQ master of a Core shard (shard % masters, not the stream mapping: read and written only through here): its DR scheduling data */
 	public static RedisConnection placeOf(int shard) {
 		RedisConnection[] m = RedisClient.getInstance().mqs(false);
 		return m[Math.floorMod(shard, m.length)];

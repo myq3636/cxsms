@@ -23,13 +23,17 @@ server_ip() {
 ACK="$SHARE/run_case.applied.$(server_ip)"
 
 apply() {
-	local sum
-	sum=$(md5sum < "$APPEND" | cut -d' ' -f1)
-	[ -f "$ACK" ] && [ -f "$SAVE" ] && [ "$(cat "$ACK")" = "$sum" ] && return 0
+	local sum tmp
+	# run_case.sh may remove the file at any moment (the case ended): work on a copy; gone: nothing to do now
+	tmp=$(mktemp) || return 0
+	if ! cp "$APPEND" "$tmp" 2>/dev/null; then rm -f "$tmp"; return 0; fi
+	sum=$(md5sum < "$tmp" | cut -d' ' -f1)
+	if [ -f "$ACK" ] && [ -f "$SAVE" ] && [ "$(cat "$ACK")" = "$sum" ]; then rm -f "$tmp"; return 0; fi
 	[ -f "$SAVE" ] || cp -p "$G" "$SAVE"
-	{ cat "$SAVE"; echo; cat "$APPEND"; } > "$G"
+	{ cat "$SAVE"; echo; cat "$tmp"; } > "$G"
 	echo "$sum" > "$ACK"
-	echo "[$(date '+%F %T')] applied $(grep -cv '^[[:space:]]*\(#\|$\)' "$APPEND") line(s) of $APPEND to $G"
+	echo "[$(date '+%F %T')] applied $(grep -cv '^[[:space:]]*\(#\|$\)' "$tmp") line(s) of $APPEND to $G"
+	rm -f "$tmp"
 }
 
 restore() {

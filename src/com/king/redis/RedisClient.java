@@ -83,6 +83,7 @@ public class RedisClient {
 			reportSlaves = slaves(gmmsUtility.getCommonProperty("Redis_report_slaves", ""), reportHost1 + ":" + reportPort1, reportMasters, "report");
 			log.info("Redis MQ masters: submit {} (slaves {}), report {} (slaves {})", java.util.Arrays.toString(submitMasters),
 					java.util.Arrays.toString(submitSlaves), java.util.Arrays.toString(reportMasters), java.util.Arrays.toString(reportSlaves));
+			checkShardLayout(gmmsUtility);
 
 			try { maxActive = Integer.parseInt(gmmsUtility.getCommonProperty("Redis_pool_maxActive", "50")); } catch (Exception e) { maxActive = 50; }
 			try { maxIdle = Integer.parseInt(gmmsUtility.getCommonProperty("Redis_pool_maxIdle", "50")); } catch (Exception e) { maxIdle = 50; }
@@ -114,6 +115,30 @@ public class RedisClient {
 					getCodeLocation(org.apache.commons.pool2.impl.GenericObjectPool.class));
 		} catch (Exception e) {
 			log.error("Redis config init error!", e);
+		}
+	}
+
+	/**
+	 * docs/分片与Redis主库个数重新设计.md: an ssid's S shards are TotalShards / S apart, S a divisor of TotalShards.
+	 * Only logged: the module runs either way.
+	 */
+	private void checkShardLayout(GmmsUtility gmmsUtility) {
+		int total = 1, shards = 8;
+		try {
+			total = Integer.parseInt(gmmsUtility.getCommonProperty("TotalShards", "1").trim());
+			shards = Integer.parseInt(gmmsUtility.getCommonProperty("StreamShardsDefault", "8").trim());
+		} catch (Exception e) {
+			// the shard settings are checked where they are read
+		}
+		int used = com.king.gmms.messagequeue.ShardHash.usable(shards, total);
+		log.info("[SHARD] TotalShards {}, StreamShardsDefault {}: the shards of an ssid {} apart, its streams round the MQ masters",
+				total, shards, used > 0 && used < total ? total / used : 1);
+		if (shards > 0 && shards < total && total % shards != 0) {
+			log.error("[SHARD] StreamShardsDefault {} does not divide TotalShards {}: {} used. Use a divisor (TotalShards 120: 8, 10, 12, 15, 20, 24)",
+					shards, total, used);
+		}
+		if (Math.max(submitMasters.length, reportMasters.length) > 8) {
+			log.error("[SHARD] {} MQ masters: at most 8 are supported", Math.max(submitMasters.length, reportMasters.length));
 		}
 	}
 
@@ -153,8 +178,10 @@ public class RedisClient {
 	// ---------------------------------------------------------------- MQ instance of a key
 
 	/**
-	 * Streams whose name ends with their shard (":{shard}"): on master shard % masters. Their markers, outbox and
-	 * send markers go where their stream is; the callers pass that connection. Every other key (hold streams,
+	 * Streams whose name ends with their shard (":{shard}"): on master (offset of the ssid + rank of the shard among the
+	 * ssid's shards) % masters (ShardHash.masterOf; the ssid is the part after the prefix,
+	 * docs/分片与Redis主库个数重新设计.md 3.1); one without an ssid part ({prefix}{ssid}) on master {ssid} % masters. Their markers, outbox and send markers go
+	 * where their stream is; the callers pass that connection. Every other key (hold streams,
 	 * stream:outbound:http:tasks, dead letters, the stream index) is on master 0; doorbells are on every master.
 	 */
 	private static final String[] SHARDED_STREAMS = { "stream:mt:pending:", "stream:mt:routed:", "stream:http:submit:",
@@ -168,11 +195,23 @@ public class RedisClient {
 		for (String prefix : SHARDED_STREAMS) {
 			if (key.startsWith(prefix)) {
 				int c = key.lastIndexOf(':');
+				long shard;
 				try {
-					return (int) (Long.parseLong(key.substring(c + 1)) % masters);
+					shard = Long.parseLong(key.substring(c + 1));
 				} catch (NumberFormatException e) {
 					return 0;
 				}
+				// {prefix}{ssid}[:{module}]:{shard}; a stream without a shard ({prefix}{ssid}) stays on shard % masters
+				int s = key.indexOf(':', prefix.length());
+				if (s > 0 && s <= c) {
+					try {
+						return com.king.gmms.messagequeue.ShardHash.masterOf(Integer.parseInt(key.substring(prefix.length(), s)),
+								(int) shard, masters);
+					} catch (NumberFormatException e) {
+						// not an ssid: as before
+					}
+				}
+				return (int) (shard % masters);
 			}
 		}
 		return 0;
