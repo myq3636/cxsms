@@ -105,6 +105,10 @@ WindowSize:1000
 shutil.rmtree(DIR, ignore_errors=True)
 os.makedirs(os.path.join(DIR, "routing"))
 os.makedirs(os.path.join(DIR, "gmms.append"))
+os.makedirs(os.path.join(DIR, "conf.sed"))
+with open(os.path.join(DIR, "conf.sed", "log4j2.xml"), "w", encoding="utf-8") as f:
+    f.write("# PF002: com.king at info instead of trace (trace at 5000 TPS writes more than the disk holds and slows the modules)\n"
+            "s#<logger name=\"com.king\" level=\"trace\"#<logger name=\"com.king\" level=\"info\"#\n")
 with open(os.path.join(DIR, "gmms.append", "GmmsConfig.properties"), "w", encoding="utf-8") as f:
     f.write(f"# PF008: each ssid's streams on {SHARDS or 'all the'} shards (docs/多连接性能分析与优化设计.md 3.1)\nStreamShardsDefault={SHARDS}\n")
 with open(os.path.join(DIR, "cm.extra.cfg"), "w", encoding="utf-8") as f:
@@ -156,6 +160,7 @@ with open(os.path.join(DIR, "README.md"), "w", encoding="utf-8") as f:
 
 由 `bin/gen_multiconn_case.py {' '.join(sys.argv[1:])}` 生成，不要手改。{f'偶数序号的客户连 {HOST2}:16273（B 的 MultiSmppServer2，两台机器）。' if HOST2 else ''}
 
+- `conf.sed/log4j2.xml`：压测期间 `com.king` 用 info 级别（trace 每个 Core 约 2.5 分钟写 1 GB，写日志的锁挡住 Server、Client 的工作线程；跑完 `run_case.sh` 放回）。
 - `gmms.append`：`StreamShardsDefault={SHARDS}`，每个客户、通道的 stream 只用 {SHARDS or 'TotalShards'} 个分片（0 = 全部 64 个，即改进前的样子；《多连接性能分析与优化设计》3.1）。
 
 - 客户 `{cust(1)}`～`{cust(N)}`（CCBSSID {CUST_SSID + 1}～{CUST_SSID + N}），每个 {B} 个 bind（`IncomingConnection` 的 `SessionNumber={B}`，测试工具 `soak.binds={B}`）；序号为奇数的连 MultiSmppServer1（16272），偶数的连 MultiSmppServer2（16273），每个 Server {N // 2} 个客户、{N // 2 * B} 个 bind。

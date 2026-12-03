@@ -2,6 +2,7 @@
 
 由 `bin/gen_multiconn_case.py 2000 4 9000 12 PF013_2hosts_2000x2000 172.19.4.39 10 8` 生成，不要手改。偶数序号的客户连 172.19.4.39:16273（B 的 MultiSmppServer2，两台机器）。
 
+- `conf.sed/log4j2.xml`：压测期间 `com.king` 用 info 级别（trace 每个 Core 约 2.5 分钟写 1 GB，写日志的锁挡住 Server、Client 的工作线程；跑完 `run_case.sh` 放回）。
 - `gmms.append`：`StreamShardsDefault=12`，每个客户、通道的 stream 只用 12 个分片（0 = 全部 64 个，即改进前的样子；《多连接性能分析与优化设计》3.1）。
 
 - 客户 `rtc0001`～`rtc2000`（CCBSSID 20001～22000），每个 4 个 bind（`IncomingConnection` 的 `SessionNumber=4`，测试工具 `soak.binds=4`）；序号为奇数的连 MultiSmppServer1（16272），偶数的连 MultiSmppServer2（16273），每个 Server 1000 个客户、4000 个 bind。
