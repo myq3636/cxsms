@@ -988,7 +988,7 @@ public class StreamQueueManager {
 		}
 		long opStart = System.nanoTime();
 		List<?> r = (List<?>) redis.evalScript(PRODUCE_ROUTED_BATCH_LUA, keys, args);
-		recordRedisOp("lua", opStart);
+		recordRedisOp("xadd", opStart);   // a stream write, as produceOnce's: redis.op.xadd
 		return r;
 	}
 

@@ -73,9 +73,10 @@ public class LogChainCoreIT extends ItSupport {
 				&& logLine("8888_LC1", "[STREAM-ACK] flow=server->core") != null, 8000), "L-C1a MT routed and acked");
 		List<String> l1 = lines("8888_LC1");
 		dump(l1);
+		// the routed MT is written with its batch, before the ack (CoreRoutedBatchProduce): its STREAM-PUT after MT-TO-CLIENT
 		check(inOrder(l1, "[STREAM-GET] flow=server->core", "[CDR] type=IN_SUBMIT", "[MT-ROUTE] ossid=8888 rssid=8",
-				"[STREAM-PUT] flow=core->client", "[MT-TO-CLIENT] rssid=8", "[STREAM-ACK] flow=server->core"),
-				"L-C1b MT chain: STREAM-GET -> CDR IN_SUBMIT -> MT-ROUTE -> STREAM-PUT -> MT-TO-CLIENT -> STREAM-ACK");
+				"[MT-TO-CLIENT] rssid=8", "[STREAM-PUT] flow=core->client", "[STREAM-ACK] flow=server->core"),
+				"L-C1b MT chain: STREAM-GET -> CDR IN_SUBMIT -> MT-ROUTE -> MT-TO-CLIENT -> STREAM-PUT (batch) -> STREAM-ACK");
 		check(count(l1, "WARN") == 0 && count(l1, "ERROR") == 0, "L-C1c normal MT: no WARN/ERROR line");
 
 		// ---- L-C2 submit_resp: result, OUT_SUBMIT CDR, acked ----
