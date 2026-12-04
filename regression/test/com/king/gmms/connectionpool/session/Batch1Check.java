@@ -68,7 +68,7 @@ public class Batch1Check {
 			return store.remove(key) != null;
 		}
 
-		/** DrLookup's delete Lua (DEL + ZREM drl:due) */
+		/** DrLookup's delete Lua (DEL + ZREM drl:due:at) */
 		public Object evalScript(String script, List<String> keys, List<String> args) {
 			if (script.contains("'DEL'")) {
 				deletes.add(keys.get(0));

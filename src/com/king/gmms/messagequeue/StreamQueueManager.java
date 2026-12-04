@@ -61,7 +61,8 @@ public class StreamQueueManager {
 	public static final String ZSET_DR_PENDING_ACTIVE = "zset:dr:pending:active";
 	public static final String ZSET_INBOUND_DR_ACTIVE = "zset:core:inbound-dr:active";
 	/**
-	 * Every stream key written on this Redis (a SET on each MQ Redis; the scripts that XADD also SADD here). Listing the
+	 * Every stream key written on this Redis (a SET on each MQ Redis; the scripts that XADD also SADD here, only when the
+	 * stream's doorbell is new: a stream with a doorbell is in it already, docs/减少每条消息Redis命令数设计.md 3.4). Listing the
 	 * streams reads it instead of a SCAN of the whole keyspace (docs/Redis CPU瓶颈分析.md 5, item 3). Not "stream:..."
 	 * so that no stream pattern matches it.
 	 */
@@ -344,9 +345,21 @@ public class StreamQueueManager {
 					fv.add(e.getKey());
 					fv.add(e.getValue());
 				}
-				msgId = isSubmitMq
-					? redisClient.xaddWithDoorbellSubmitMq(key, zsetKey, System.currentTimeMillis(), getStreamMaxLen(), isApproximateTrimming(), fv)
-					: redisClient.xaddWithDoorbellReportMq(key, zsetKey, System.currentTimeMillis(), getStreamMaxLen(), isApproximateTrimming(), fv);
+				int batchSsid = StreamWriteBatcher.ssidOf(key);
+				if (batchSsid >= 0 && StreamWriteBatcher.enabledFor(batchSsid)) {
+					// with the writes of other threads to the same master, in one Lua (docs/减少每条消息Redis命令数设计.md 3.1)
+					StreamWriteBatcher.Item item = new StreamWriteBatcher.Item(key, zsetKey, System.currentTimeMillis(), fv, null, null, null);
+					StreamWriteBatcher.getInstance().write(redisClient.mq(key, isSubmitMq), item,
+							StreamWriteBatcher.maxWaitMs(batchSsid), getStreamMaxLen(), isApproximateTrimming());
+					msgId = item.id();
+					if (msgId == null && item.error() != null) {
+						logger.error("Batched write to stream " + key + " failed: " + item.error().getMessage());
+					}
+				} else {
+					msgId = isSubmitMq
+						? redisClient.xaddWithDoorbellSubmitMq(key, zsetKey, System.currentTimeMillis(), getStreamMaxLen(), isApproximateTrimming(), fv)
+						: redisClient.xaddWithDoorbellReportMq(key, zsetKey, System.currentTimeMillis(), getStreamMaxLen(), isApproximateTrimming(), fv);
+				}
 			} else {
 				// 无对应 doorbell zset 的流(理论上不到此)：退回普通 XADD。
 				msgId = isSubmitMq
@@ -383,8 +396,7 @@ public class StreamQueueManager {
 			+ "if ARGV[2] == '~' then args[#args+1] = '~' end "
 			+ "args[#args+1] = ARGV[1] args[#args+1] = '*' args[#args+1] = 'body' args[#args+1] = ARGV[4] "
 			+ "local id = redis.call('XADD', unpack(args)) "
-			+ "redis.call('SADD', '" + STREAM_INDEX_KEY + "', KEYS[1]) "
-			+ "redis.call('ZADD', KEYS[2], 'NX', ARGV[3], KEYS[1]) "
+			+ "if redis.call('ZADD', KEYS[2], 'NX', ARGV[3], KEYS[1]) == 1 then redis.call('SADD', '" + STREAM_INDEX_KEY + "', KEYS[1]) end "
 			+ "local acked = redis.call('XACK', KEYS[3], ARGV[5], ARGV[6]) "
 			+ "if acked > 0 then redis.call('XDEL', KEYS[3], ARGV[6]) end "
 			+ "return {id, acked}";
@@ -409,17 +421,34 @@ public class StreamQueueManager {
 				return true;
 			}
 			long opStart = System.nanoTime();
-			List<?> r = (List<?>) redisClient.reportMq(key).evalScript(RESULT_AND_ACK_LUA,
-					Arrays.asList(key, zsetKey, drStream),
-					Arrays.asList(String.valueOf(getStreamMaxLen()), isApproximateTrimming() ? "~" : "",
-							String.valueOf(System.currentTimeMillis()),
-							SerializableHandler.convertGmmsMessage2RedisMessage(msg), group, drRedisId));
-			recordRedisOp("lua", opStart);
-			String id = String.valueOf(r.get(0));
+			String id;
+			boolean acked;
+			int batchSsid = StreamWriteBatcher.ssidOf(key);
+			if (batchSsid >= 0 && StreamWriteBatcher.enabledFor(batchSsid)) {
+				// the result and the ack of its DR still in one Lua, with the writes of other threads (design 3.1)
+				StreamWriteBatcher.Item item = new StreamWriteBatcher.Item(key, zsetKey, System.currentTimeMillis(),
+						Arrays.asList("body", SerializableHandler.convertGmmsMessage2RedisMessage(msg)), drStream, group, drRedisId);
+				StreamWriteBatcher.getInstance().write(redisClient.reportMq(key), item, StreamWriteBatcher.maxWaitMs(batchSsid),
+						getStreamMaxLen(), isApproximateTrimming());
+				recordRedisOp("lua", opStart);
+				if (item.id() == null) {
+					throw item.error() != null ? item.error() : new IllegalStateException("batched write failed");
+				}
+				id = item.id();
+				acked = item.acked() > 0;
+			} else {
+				List<?> r = (List<?>) redisClient.reportMq(key).evalScript(RESULT_AND_ACK_LUA,
+						Arrays.asList(key, zsetKey, drStream),
+						Arrays.asList(String.valueOf(getStreamMaxLen()), isApproximateTrimming() ? "~" : "",
+								String.valueOf(System.currentTimeMillis()),
+								SerializableHandler.convertGmmsMessage2RedisMessage(msg), group, drRedisId));
+				recordRedisOp("lua", opStart);
+				id = String.valueOf(r.get(0));
+				acked = r.get(1) instanceof Long && (Long) r.get(1) > 0;
+			}
 			msg.setRedisStreamID(id);
 			incrementStreamCounter(MetricsNames.FLOW_OUT, key, msg, MetricsNames.ACTION_WRITE_OK);
 			logStreamTrace("STREAM-PUT", key, null, null, id, msg, false, "zset=" + zsetKey + " result=ok");
-			boolean acked = r.get(1) instanceof Long && (Long) r.get(1) > 0;
 			incrementStreamCounter(MetricsNames.FLOW_IN, drStream, msg,
 					acked ? MetricsNames.ACTION_ACK : MetricsNames.ACTION_ACK_FAIL);
 			logStreamTrace("STREAM-ACK", drStream, group, null, drRedisId, msg, false,
@@ -447,8 +476,7 @@ public class StreamQueueManager {
 			+ "if ARGV[2] == '~' then args[#args+1] = '~' end "
 			+ "args[#args+1] = ARGV[1] args[#args+1] = '*' args[#args+1] = 'body' args[#args+1] = ARGV[5] "
 			+ "local id = redis.call('XADD', unpack(args)) "
-			+ "redis.call('SADD', '" + STREAM_INDEX_KEY + "', KEYS[1]) "
-			+ "redis.call('ZADD', KEYS[2], 'NX', ARGV[3], KEYS[1]) "
+			+ "if redis.call('ZADD', KEYS[2], 'NX', ARGV[3], KEYS[1]) == 1 then redis.call('SADD', '" + STREAM_INDEX_KEY + "', KEYS[1]) end "
 			+ "if KEYS[4] ~= '' then "
 			+ "  redis.call('SETEX', KEYS[4], ARGV[6], ARGV[5]) "
 			+ "  redis.call('ZADD', KEYS[5], ARGV[7], KEYS[4]) "
@@ -535,8 +563,7 @@ public class StreamQueueManager {
 			+ "    local id "
 			+ "    if ARGV[2] == '~' then id = redis.call('XADD', s, 'MAXLEN', '~', ARGV[1], '*', 'body', body) "
 			+ "    else id = redis.call('XADD', s, 'MAXLEN', ARGV[1], '*', 'body', body) end "
-			+ "    redis.call('SADD', '" + STREAM_INDEX_KEY + "', s) "
-			+ "    redis.call('ZADD', d, 'NX', ARGV[3], s) "
+			+ "    if redis.call('ZADD', d, 'NX', ARGV[3], s) == 1 then redis.call('SADD', '" + STREAM_INDEX_KEY + "', s) end "
 			+ "    redis.call('HSET', m, f, id) "
 			+ "    if n > 0 then redis.call('HSET', m, unpack(ARGV, a, a + 2 * n - 1)) end "
 			+ "    if copy == '1' then redis.call('EXPIRE', m, tonumber(ARGV[4])) end "
@@ -1659,8 +1686,7 @@ public class StreamQueueManager {
 			+ "if ARGV[4] == '~' then args[#args+1] = '~' end "
 			+ "args[#args+1] = ARGV[3] args[#args+1] = '*' args[#args+1] = 'body' args[#args+1] = ARGV[6] "
 			+ "local id = redis.call('XADD', unpack(args)) "
-			+ "redis.call('SADD', '" + STREAM_INDEX_KEY + "', KEYS[3]) "
-			+ "redis.call('ZADD', KEYS[4], 'NX', ARGV[5], KEYS[3]) "
+			+ "if redis.call('ZADD', KEYS[4], 'NX', ARGV[5], KEYS[3]) == 1 then redis.call('SADD', '" + STREAM_INDEX_KEY + "', KEYS[3]) end "
 			+ "if KEYS[5] ~= '' then "
 			+ "  redis.call('SETEX', KEYS[5], ARGV[7], ARGV[6]) "
 			+ "  redis.call('ZADD', KEYS[6], ARGV[8], KEYS[5]) "
@@ -1676,8 +1702,7 @@ public class StreamQueueManager {
 			+ "if ARGV[2] == '~' then args[#args+1] = '~' end "
 			+ "args[#args+1] = ARGV[1] args[#args+1] = '*' args[#args+1] = 'body' args[#args+1] = ARGV[4] "
 			+ "local id = redis.call('XADD', unpack(args)) "
-			+ "redis.call('SADD', '" + STREAM_INDEX_KEY + "', KEYS[1]) "
-			+ "redis.call('ZADD', KEYS[2], 'NX', ARGV[3], KEYS[1]) "
+			+ "if redis.call('ZADD', KEYS[2], 'NX', ARGV[3], KEYS[1]) == 1 then redis.call('SADD', '" + STREAM_INDEX_KEY + "', KEYS[1]) end "
 			+ "if KEYS[3] ~= '' then "
 			+ "  redis.call('SETEX', KEYS[3], ARGV[5], ARGV[4]) "
 			+ "  redis.call('ZADD', KEYS[4], ARGV[6], KEYS[3]) "
@@ -1885,16 +1910,34 @@ public class StreamQueueManager {
 		int removed = 0;
 		if (indexed != null) {
 			for (String k : indexed) {
-				// not found by the scan and no entries (nothing to read or claim; written again, it is added again)
-				if (!all.contains(k) && c.xlen(k) <= 0) {
-					c.srem(STREAM_INDEX_KEY, k);
-					removed++;
+				// not found by the scan: gone (nothing to read or claim). Its doorbell goes with it in the same Lua: the
+				// scripts add a stream to the index only when its doorbell is new, so with the doorbell left the stream
+				// written again would stay out of the index until the next full scan
+				if (!all.contains(k)) {
+					String doorbell = getDoorbellZSet(k);
+					List<String> keys = doorbell == null ? Arrays.asList(k, STREAM_INDEX_KEY) : Arrays.asList(k, STREAM_INDEX_KEY, doorbell);
+					try {
+						Object r = c.evalScript(UNINDEX_GONE_STREAM_LUA, keys, java.util.Collections.<String>emptyList());
+						if (r instanceof Long && ((Long) r).longValue() > 0) {
+							removed++;
+						}
+					} catch (Exception e) {
+						logger.warn("Stream index: {} not removed: {}", k, e.getMessage());
+					}
 				}
 			}
 		}
 		logger.info("Stream index refreshed by a full scan. isSubmitMq={}, streams={}, added={}, removed={}, costMs={}",
 				isSubmitMq, all.size(), missing.size(), removed, System.currentTimeMillis() - start);
 	}
+
+	// KEYS: 1 stream, 2 index, 3 its doorbell (optional): both removed if the stream does not exist (checked in the Lua,
+	// so a stream written meanwhile keeps them)
+	private static final String UNINDEX_GONE_STREAM_LUA =
+			"if redis.call('EXISTS', KEYS[1]) == 1 then return 0 end "
+			+ "redis.call('SREM', KEYS[2], KEYS[1]) "
+			+ "if KEYS[3] then redis.call('ZREM', KEYS[3], KEYS[1]) end "
+			+ "return 1";
 
 	static java.util.regex.Pattern globPattern(String glob) {
 		StringBuilder b = new StringBuilder();

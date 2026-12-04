@@ -146,6 +146,10 @@ public abstract class A2PCustomerInfo {
 	protected int smppSubmitPendingRedisTimeoutSeconds = 0;
 	/** StreamShards: the shards of this ssid's streams, 0 = StreamShardsDefault (messagequeue.ShardHash) */
 	protected int streamShards = 0;
+	/** StreamWriteBatch: 1 the writes to this ssid's streams go with the batches of StreamWriteBatcher, 0 not, -1 GmmsConfig StreamWriteBatchDefault */
+	protected int streamWriteBatch = -1;
+	/** StreamWriteBatchMaxWaitMs: how long such a write waits for its batch at most, -1 GmmsConfig StreamWriteBatchMaxWaitMs */
+	protected int streamWriteBatchMaxWaitMs = -1;
 	protected String smppDRPendingMode = "memory";
 	protected int smppDRPendingRedisTTLSeconds = 600;
 	protected int smppDRPendingRedisTimeoutSeconds = 0;
@@ -1469,6 +1473,8 @@ public abstract class A2PCustomerInfo {
 		smppSubmitPendingRedisTTLSeconds = cfg.getInt("SMPPSubmitPendingRedisTTLSeconds", 600);
 		smppSubmitPendingRedisTimeoutSeconds = cfg.getInt("SMPPSubmitPendingRedisTimeoutSeconds", 0);
 		streamShards = cfg.getInt("StreamShards", 0);
+		streamWriteBatch = cfg.getInt("StreamWriteBatch", -1);
+		streamWriteBatchMaxWaitMs = cfg.getInt("StreamWriteBatchMaxWaitMs", -1);
 		smppDRPendingMode = cfg.getString("SMPPDRPendingMode", "memory");
 		if (smppDRPendingMode == null || smppDRPendingMode.trim().length() == 0) {
 			smppDRPendingMode = "memory";
@@ -3893,6 +3899,22 @@ public abstract class A2PCustomerInfo {
 
 	public void setStreamShards(int streamShards) {
 		this.streamShards = streamShards;
+	}
+
+	public int getStreamWriteBatch() {
+		return streamWriteBatch;
+	}
+
+	public void setStreamWriteBatch(int streamWriteBatch) {
+		this.streamWriteBatch = streamWriteBatch;
+	}
+
+	public int getStreamWriteBatchMaxWaitMs() {
+		return streamWriteBatchMaxWaitMs;
+	}
+
+	public void setStreamWriteBatchMaxWaitMs(int streamWriteBatchMaxWaitMs) {
+		this.streamWriteBatchMaxWaitMs = streamWriteBatchMaxWaitMs;
 	}
 
 	public long getSubmitRespTimeoutMs() {

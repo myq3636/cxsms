@@ -33,6 +33,7 @@ EarlyDrIT it.EarlyDrIT it
 DrLookupIT it.DrLookupIT it
 DrBatchLookupIT it.DrBatchLookupIT it
 BacklogDoorbellIT it.BacklogDoorbellIT it
+StreamWriteBatchIT it.StreamWriteBatchIT it
 RedisSwitchIT it.RedisSwitchIT it
 DoorbellBatchIT it.DoorbellBatchIT it
 ClientBatch2IT it.ClientBatch2IT it

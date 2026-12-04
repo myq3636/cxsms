@@ -81,5 +81,54 @@ public class BacklogDoorbellIT extends ItSupport {
 		});
 		check(check() == 0, "BD-08 emptied: not missing");
 		check(check() == 0, "BD-09 and gone from the watched streams");
+
+		streamIndex(mq, shard);
+	}
+
+	/** The stream index is written only when the doorbell is new (docs/减少每条消息Redis命令数设计.md 3.4) */
+	static void streamIndex(RedisConnection mq, int shard) throws Exception {
+		final String s = StreamQueueManager.STR_MT_PENDING_PREFIX + "9598:" + shard;
+		final String bell = StreamQueueManager.ZSET_MT_PENDING_ACTIVE;
+		java.util.List<String> fv = java.util.Arrays.asList("body", "x");
+		mq.runPipeline(pl -> {
+			pl.del(s);
+			pl.zrem(bell, s);
+			pl.srem(StreamQueueManager.STREAM_INDEX_KEY, s);
+		});
+		check(mq.xaddWithDoorbell(s, bell, System.currentTimeMillis(), 1000, true, fv) != null
+				&& mq.smembers(StreamQueueManager.STREAM_INDEX_KEY).contains(s) && jedis.zscore(bell, s) != null,
+				"BD-10 first entry of a stream: doorbell rung and the stream added to the index");
+		mq.runPipeline(pl -> pl.srem(StreamQueueManager.STREAM_INDEX_KEY, s));
+		mq.xaddWithDoorbell(s, bell, System.currentTimeMillis(), 1000, true, fv);
+		check(!mq.smembers(StreamQueueManager.STREAM_INDEX_KEY).contains(s) && jedis.xlen(s) == 2,
+				"BD-11 doorbell already there: written without a SADD (the index is left as it is)");
+		mq.runPipeline(pl -> {
+			pl.sadd(StreamQueueManager.STREAM_INDEX_KEY, s);
+			pl.del(s);   // the stream gone, its doorbell left
+		});
+		q.scheduleStreamIndexFullScan();
+		q.streamKeys(StreamQueueManager.STR_MT_PENDING_PREFIX + "9598:*", true);
+		check(!mq.smembers(StreamQueueManager.STREAM_INDEX_KEY).contains(s) && jedis.zscore(bell, s) == null,
+				"BD-12 the full scan drops a gone stream from the index together with its doorbell");
+		mq.xaddWithDoorbell(s, bell, System.currentTimeMillis(), 1000, true, fv);
+		check(mq.smembers(StreamQueueManager.STREAM_INDEX_KEY).contains(s),
+				"BD-13 written again: the doorbell is new, the stream is back in the index");
+		final String kept = StreamQueueManager.STR_MT_PENDING_PREFIX + "9597:" + shard;
+		mq.runPipeline(pl -> {
+			pl.del(kept);
+			pl.xadd(kept, StreamEntryID.NEW_ENTRY, java.util.Collections.singletonMap("body", "x"));
+			pl.sadd(StreamQueueManager.STREAM_INDEX_KEY, kept);
+			pl.zadd(bell, System.currentTimeMillis(), kept);
+		});
+		q.scheduleStreamIndexFullScan();
+		q.streamKeys(StreamQueueManager.STR_MT_PENDING_PREFIX + "9597:*", true);
+		check(mq.smembers(StreamQueueManager.STREAM_INDEX_KEY).contains(kept) && jedis.zscore(bell, kept) != null,
+				"BD-14 a stream that exists keeps its index member and doorbell after the full scan");
+		mq.runPipeline(pl -> {
+			pl.del(s);
+			pl.del(kept);
+			pl.zrem(bell, s, kept);
+			pl.srem(StreamQueueManager.STREAM_INDEX_KEY, s, kept);
+		});
 	}
 }

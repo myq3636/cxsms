@@ -84,6 +84,8 @@ public class A2PMultiConnectionInfo extends A2PCustomerInfo{
             this.smppSubmitPendingRedisTTLSeconds = sc.getSMPPSubmitPendingRedisTTLSeconds();
             this.smppSubmitPendingRedisTimeoutSeconds = sc.getSMPPSubmitPendingRedisTimeoutSeconds();
             this.streamShards = sc.getStreamShards();
+            this.streamWriteBatch = sc.getStreamWriteBatch();
+            this.streamWriteBatchMaxWaitMs = sc.getStreamWriteBatchMaxWaitMs();
             this.smppDRPendingMode = sc.getSMPPDRPendingMode();
             this.smppDRPendingRedisTTLSeconds = sc.getSMPPDRPendingRedisTTLSeconds();
             this.smppDRPendingRedisTimeoutSeconds = sc.getSMPPDRPendingRedisTimeoutSeconds();

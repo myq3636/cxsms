@@ -47,14 +47,16 @@ public final class DrLookup {
 			+ "redis.call('ZADD', KEYS[2], ARGV[3], KEYS[1]) "
 			+ "return 1";
 
-	// KEYS[1]=entry KEYS[2]=due KEYS[3]=legacy due. Not the member of processing: one claimed by the MQM job meanwhile is
-	// moved with the value it already read either way, and its RESOLVE removes the member
+	// KEYS[1]=entry KEYS[2]=due. Not the member of processing: one claimed by the MQM job meanwhile is moved with the
+	// value it already read either way, and its RESOLVE removes the member. Not the member of the legacy due set
+	// (drl:due, written before 2026-11-26) either: the MQM job claims it, finds no value and resolves it (one command
+	// less a DR, docs/减少每条消息Redis命令数设计.md 3.5 b)
 	private static final String DELETE_LUA =
-			"redis.call('DEL', KEYS[1]) redis.call('ZREM', KEYS[2], KEYS[1]) redis.call('ZREM', KEYS[3], KEYS[1]) return 1";
+			"redis.call('DEL', KEYS[1]) redis.call('ZREM', KEYS[2], KEYS[1]) return 1";
 
-	// KEYS[1]=due KEYS[2]=legacy due ARGV = entries: DELETE_LUA for each
+	// KEYS[1]=due ARGV = entries: DELETE_LUA for each
 	private static final String DELETE_BATCH_LUA =
-			"for i = 1, #ARGV do redis.call('DEL', ARGV[i]) redis.call('ZREM', KEYS[1], ARGV[i]) redis.call('ZREM', KEYS[2], ARGV[i]) end return #ARGV";
+			"for i = 1, #ARGV do redis.call('DEL', ARGV[i]) redis.call('ZREM', KEYS[1], ARGV[i]) end return #ARGV";
 
 	/** the batch of vendor DRs being processed on this thread */
 	private static final ThreadLocal<BatchScope> batch = new ThreadLocal<BatchScope>();
@@ -190,7 +192,7 @@ public final class DrLookup {
 			}
 			return;
 		}
-		master(outMsgId).evalScript(DELETE_LUA, Arrays.asList(key(outMsgId), DUE_ZSET, LEGACY_DUE_ZSET), new ArrayList<String>());
+		master(outMsgId).evalScript(DELETE_LUA, Arrays.asList(key(outMsgId), DUE_ZSET), new ArrayList<String>());
 	}
 
 	/** CoreInboundDrBatchLookup: the lookups of a batch of vendor DRs read and deleted together */
@@ -238,7 +240,7 @@ public final class DrLookup {
 		}
 		for (Map.Entry<RedisConnection, List<String>> e : b.deletes.entrySet()) {
 			try {
-				e.getKey().evalScript(DELETE_BATCH_LUA, Arrays.asList(DUE_ZSET, LEGACY_DUE_ZSET), e.getValue());
+				e.getKey().evalScript(DELETE_BATCH_LUA, Arrays.asList(DUE_ZSET), e.getValue());
 			} catch (Exception ex) {
 				log.warn("DR lookups of a batch not deleted from the report Redis, they expire by their TTL. keys={}",
 						e.getValue().size(), ex);

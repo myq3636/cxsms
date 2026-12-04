@@ -12,8 +12,8 @@
 
 | 指标 | 现在（7000 TPS） | 目标 |
 |---|---|---|
-| submit 主库：每条 MT 的客户端调用（往返） | 约 5.2 | ≤ 2.5 |
-| report 主库：每条 MT 的客户端调用 | 约 4.2 | ≤ 1.5 |
+| submit 主库：每条 MT 的客户端调用（往返） | 约 5.2 | ≤ 2.8（量大的客户、通道打开合并时；都不打开时约 3.2） |
+| report 主库：每条 MT 的客户端调用 | 约 4.2 | ≤ 2.3（同上；都不打开时约 4.0） |
 | submit 主库：每条 MT 的命令（含 Lua 内部） | 约 33 | ≤ 24 |
 | report 主库：每条 MT 的命令 | 约 42 | ≤ 28 |
 | 同样 CPU 下每个主库能处理的消息数 | B 档 CPU 约 2700 条/秒 | 提高 30% 以上（待实测） |
@@ -78,7 +78,7 @@ Lua 内部命令里 `SADD idx:streams` 每条 3.4。
 
 **改法**：每个进程每个主库一个写入合并器（`StreamProduceBatcher`）。
 - 调用方把（stream、门铃、字段，以及可选的确认目标）交给合并器，拿到一个 future，等它完成；
-- 合并器按目标主库分组：攒满 `StreamProduceBatchMax` 条（默认 64）或等 `StreamProduceBatchMs`（默认 2 ms）就用一次 Lua 写完。一次可以写不同的 stream，只要都在同一主库，key 都在 KEYS 里；
+- 合并器按目标主库分组，前一批在途时攒、返回后一次发出（3.1.1），每批最多 `StreamWriteBatchMax` 条（默认 64）。一次可以写不同客户的 stream，只要都在同一主库，key 都在 KEYS 里；
 - Lua：对每一项执行 XADD、ZADD NX 门铃（门铃新加时才 SADD，见 3.4），有确认目标就 XACK + XDEL；
 - 返回每一项的 id 和确认结果，合并器逐个完成 future。
 
@@ -89,19 +89,79 @@ Lua 内部命令里 `SADD idx:streams` 每条 3.4。
 
 | 项 | 说明 |
 |---|---|
-| 延时 | 只在不够一批时多等，最多 `StreamProduceBatchMs`（2 ms）。高负载时攒满就发，几乎不等 |
+| 延时 | 没有在途的写入时不等；有时最多等前一批的一次往返，上限 `StreamWriteBatchMaxWaitMs`（5 ms）。客户的 MT 默认不参加，要在 cm 里配 `StreamWriteBatch:1` 才参加（3.1.1） |
 | 崩溃 | 还在合并器里、没写进去的消息还没回 resp，客户或通道会重发，和现在进程崩溃时一样 |
 | 失败 | 一次 Lua 失败（连接断开、超时、脚本出错），这一批全部按失败处理，和现在单条失败的处理相同：Server 回错误码，客户重发；Client 不确认，通道重发 |
-| 关掉 | `StreamProduceBatchMs=0`：回到每条一次 |
+| 关掉 | 默认就不合并（`StreamWriteBatchDefault=0`），四处都和现在一样每条一次；按客户、通道在 cm 里配 `StreamWriteBatch:1` 打开，或者把全局默认改成 1 |
 
-**半批写入**：Lua 中途出错时，已经执行的 XADD 不会回滚，而调用方都按失败处理，客户或通道重发后会多一条。
-- 脚本里只用 XADD、ZADD、SADD、XACK、XDEL，它们只在 key 类型不对时出错，这些 key 都只有本系统在写；
-- 在 Lua 开头先对每个 key 检查类型（`TYPE`），有不对的就整批不写、返回错误。每个 key 多一条命令，但都在一次调用里，可以接受。
-- 连接断开、超时时，Lua 可能已经执行完，只是结果没回来。这和现在单条写入的情况相同：MT 由 Core 的判重和 outbox 挡住重复外发，submit 结果、DR 由 outbox 认领和 DR 匹配数据去重。
+**一批里有一项失败**：每一项用 `redis.pcall` 写，一项的 XADD 出错（key 类型不对）只让这一项失败，同批的其他项照常写入、各自返回结果，不会出现“写进去了却报失败”。整个调用失败（连接断开、超时）时整批按失败处理；这时 Lua 可能已经执行完，只是结果没回来，和现在单条写入的情况相同：MT 由 Core 的判重和 outbox 挡住重复外发，submit 结果、DR 由 outbox 认领和 DR 匹配数据去重。
 
-**预计省**：
-- submit 主库：每条 MT 约 1 次调用变成约 0.05 次（7000 TPS 时，每个主库每 2 ms 大约 5 条）；
-- report 主库：约 3 次变成约 0.15 次。
+**预计省**：合并器在每个进程里，所以一批的条数要按“这个进程写这个主库”的量算。7000 TPS 时，每个主库每秒约 2300 条 MT，2 个 Server 各写一半，每个 Server 每 2 ms 约 2.3 条；Client 同理。
+- submit 主库：每条 MT 约 1 次调用，变成约 0.3～0.5 次；
+- report 主库：约 3 次，变成约 1～1.5 次。
+
+用 3.1.1 的“前一批在途时攒”的方式，Redis 越忙、每次往返越长，攒到的条数越多，高负载时省得更多。
+
+### 3.1.1 能不能按客户配置
+
+**能**，而且有必要：客户对 submit_sm_resp 的延时敏感程度不一样。
+- 有的客户（OTP）一个 bind 只有很小的窗口，每条都等 resp 再发下一条，回 resp 慢 2 ms，这个 bind 的速率就明显下降；
+- 营销客户窗口大，多等 1～2 ms 没有影响，量也大，批的收益主要来自它们。
+
+不过“按客户配置”只能决定**这个客户的消息愿意等多久**，**不能按客户分组成批**。原因：
+
+| 分组方式 | 7000 TPS 时每 2 ms 一批的条数 | 说明 |
+|---|---|---|
+| 按客户分组（每个客户自己攒） | 约 0.2～0.5 | 10 个发送客户、每个约 700 条/秒；一个客户的 12 个分片分在 3 个主库，再分到 2 个 Server，每个 Server 每个主库约 120 条/秒，2 ms 内平均攒不到 1 条。2000 个客户、每个量更小时更攒不起来 |
+| 按主库分组（不同客户混在一批） | 约 2.3（每个 Server） | 一个 Lua 可以写不同客户的 stream，只要它们在同一主库 |
+
+所以合并器仍按（进程、主库）分组，批里混着不同客户的消息；客户配置只决定每条消息进合并器后最多等多久。
+
+**合并方式：前一批在途时攒（group commit）**，不按固定时间等：
+- 一个主库没有在途的写入时，新来的一条**马上发**，不等；
+- 有写入在途时，新来的先排着；在途的那次返回后，把排着的一次发出去。每个主库最多同时 `StreamWriteBatchInFlight` 次在途（默认 2）。
+
+这样做的好处：
+- 低负载时没有额外延时；
+- 高负载时，每批的条数等于一次往返期间到达的条数，Redis 越慢，批越大，自动多省；
+- 额外延时最多是前一批的一次往返（7000 TPS 时，B 上的主库约 1～2 ms，A 上忙的时候 4～18 ms，见《PF013多连接7000TPS积压原因分析》4.1），不是固定的 2 ms。
+
+**客户配置**：cm 里每个客户、通道的块（和 `StreamShards` 一样是 ssid 级别的项）：
+
+| cm 项 | 取值 | 作用 |
+|---|---|---|
+| `StreamWriteBatch` | 不配或 `-1`：用 GmmsConfig 的 `StreamWriteBatchDefault`（**默认 0，不参加**）；`1`：参加合并；`0`：不参加 | 默认所有客户、通道的写入都不排队，来了直接单独写一次 Lua，和现在一样。量大、对延时不敏感的客户（营销）和它们走的通道，在 cm 里配 `1` 才参加合并。全局默认改成 1 时，对延时敏感的客户（OTP）配 `0` 排除 |
+| `StreamWriteBatchMaxWaitMs` | 不配：用 GmmsConfig 的 `StreamWriteBatchMaxWaitMs`（默认 5） | 参加合并时最多排多久。到时间还没轮到（在途的批迟迟不返回），就自己单独发 |
+
+各写入点按哪个 ssid 取配置：
+
+| 写入点 | 按谁的配置 | 延时是否影响对方 |
+|---|---|---|
+| Server 写 MT（`mt:pending`） | 客户（`OSsID`） | **影响**：写完才回 submit_sm_resp |
+| Server 写客户 DR 的结果（`RESULT_AND_ACK`） | 客户 | 不影响：客户的 deliver_sm_resp 已经收到了 |
+| Client 写 submit 结果（`core:results`） | 通道（`RSsID`） | 不影响通道；只是 Core 晚 1～2 ms 收到结果 |
+| Client 写通道 DR（`core:inbound-dr`） | 通道 | 不影响通道（Client 写完才回 deliver_sm_resp，晚 1～2 ms）；DR 晚 1～2 ms 到客户 |
+
+实际只有第一行的延时客户能感觉到。四处用同一个全局默认 `StreamWriteBatchDefault`（默认 0，不合并），各自按上表的 ssid 读 cm 的 `StreamWriteBatch` 覆盖：
+- 客户配了 `1`：它的 MT 和它的 DR 结果都参加合并；
+- 通道配了 `1`：它的 submit 结果和 DR 都参加合并。
+
+一批里混着参加合并的不同客户、通道的消息；不参加的单独写，不排队。
+
+**生效方式**：
+- 每条消息写入时，从已加载的 `A2PCustomerInfo` 读这两个值，不访问 Redis；
+- 改 cm 后 `RELOAD_CUSTOMER` 就生效，下一条消息按新值处理；
+- GmmsConfig 的 `StreamWriteBatchDefault`、`StreamWriteBatchMaxWaitMs`、`StreamWriteBatchMax`、`StreamWriteBatchInFlight` 都加入热加载白名单。
+
+**和 3.1 原来写法的区别**：
+- 不再用固定的 `StreamProduceBatchMs`（2 ms）；
+- `StreamProduceBatchMax` 改名为 `StreamWriteBatchMax`（每批最多 64 条），和客户级的项统一叫 `StreamWriteBatch*`。
+
+实现时以本节为准。
+
+**要验证的**：
+- 只有一个在途批时，单个 Server 能不能写得够快：一次往返 1～2 ms，一批 64 条，上限约 3 万～6 万条/秒，够用；
+- 配成 `0` 的客户很多、量又大时，就退回到现在每条一次。启动日志里打印配成 `0` 的 ssid 个数，按量提醒。
 
 ### 3.2 Core 写出和 outbox 认领按批
 
@@ -185,18 +245,21 @@ Lua 内部命令里 `SADD idx:streams` 每条 3.4。
 
 ## 4. 效果估计
 
-把第 2 节的数按各项的改法折算。“每批一次”按每批 5 条估算，没有实测。
+把第 2 节的数按各项的改法折算，没有实测。
+- Core 侧“每批一次”的调用，按每批 5 条估算；
+- 3.1 的写入，按每个进程每批 2～3 条估算（3.1.1）。Redis 越忙，批越大，实际会省得更多；
+- 表里的数按“发送量大的客户和它们走的通道都在 cm 里打开了 `StreamWriteBatch:1`”估算。一个都不打开时（默认），3.1 的四处写入仍是每条一次：submit 主库约 3.2 次调用（多约 0.6 次），report 主库约 4.0 次（多约 1.9 次，report 主库上的省量大部分来自 3.1）。
 
 | 主库 | 现在：调用 / 命令 | 做 3.1 + 3.2 + 3.5 后 | 再做 3.3 第 1 步 + 3.4 | 再做 3.3 第 2 步 |
 |---|---|---|---|---|
-| submit | 5.2 / 33 | **约 2.2** / 约 31 | 约 2.2 / 约 27 | 约 2.2 / 约 23 |
-| report | 4.2 / 42 | **约 1.2** / 约 41 | 约 1.2 / 约 34 | 约 1.2 / 约 27 |
+| submit | 5.2 / 33 | **约 2.6** / 约 31 | 约 2.6 / 约 27 | 约 2.6 / 约 23 |
+| report | 4.2 / 42 | **约 2.1** / 约 41 | 约 2.1 / 约 34 | 约 2.1 / 约 27 |
 
 对 CPU 的影响按两部分估算：
-- **网络收发、协议解析**（约占进程 CPU 的一半）：大致和客户端调用次数成正比。submit 主库减少约 58%，report 主库减少约 71%；
+- **网络收发、协议解析**（约占进程 CPU 的一半）：大致和客户端调用次数成正比，两个主库都减少约 50%；
 - **命令执行**（另一半）：Lua 调用的固定开销随调用次数减少，内部命令减少 20%～35%。
 
-合起来，主库 CPU 预计下降 35%～50%，每个主库能处理的消息数提高 50% 以上。这是估算，以第 6 节的实测为准。
+合起来，主库 CPU 预计下降 30%～45%，每个主库能处理的消息数提高 40% 以上。这是估算，以第 6 节的实测为准。
 
 Core、Server、Client 这边也会受益：同步往返少了，每个线程等 Redis 的时间少了。`SmppServerInboundMaxInFlightPerSsid` 下每个客户能处理的速率会提高。
 
@@ -206,7 +269,7 @@ Core、Server、Client 这边也会受益：同步往返少了，每个线程等
 |---|---|---|---|---|
 | 1 | 3.4 `idx:streams`；3.5 a、b | 无 | 小，只改脚本 | 小 |
 | 2 | 3.3 第 1 步：认领脚本调整 | 无 | 小，只改脚本 | 小 |
-| 3 | 3.1 写 stream 按批（Server 写 MT、Client 写结果和 DR、Server 写 DR 结果） | `StreamProduceBatchMs`（默认 2，0 = 关）、`StreamProduceBatchMax`（默认 64） | 中：新的合并器，4 个调用点 | 中：延时、失败时整批处理 |
+| 3 | 3.1 写 stream 按批（Server 写 MT、Client 写结果和 DR、Server 写 DR 结果） | GmmsConfig：`StreamWriteBatchDefault`（默认 0：四处都不合并）、`StreamWriteBatchMaxWaitMs`（5）、`StreamWriteBatchMax`（64）、`StreamWriteBatchInFlight`（2）；cm：`StreamWriteBatch`、`StreamWriteBatchMaxWaitMs`（3.1.1） | 中：新的合并器，4 个调用点 | 中：延时、失败时整批处理 |
 | 4 | 3.2 Core 写出和 outbox 认领按批；3.5 c、d | `CoreRoutedBatchProduce`（默认 true）、`CoreOutboxBatchClaim`（默认 true） | 中：参照 `CoreInboundDrBatchProduce` | 中：崩溃时的去重路径 |
 | 5 | 3.3 第 2 步：第一次投递不写租约 | `CoreStreamAttemptLeaseOnRedeliveryOnly`（默认 false，验证后改 true） | 中 | 较高：重复处理的边界 |
 
@@ -238,8 +301,18 @@ Core、Server、Client 这边也会受益：同步往返少了，每个线程等
 
 | 风险 | 在哪一步 | 应对 |
 |---|---|---|
-| 合并器让单条延时多 2 ms | 3 | 低负载时最多 2 ms；可调小或关掉 |
+| 合并器让单条延时变长 | 3 | 没有在途写入时不等；客户的 MT 默认不合并，只给 cm 里配了 `StreamWriteBatch:1` 的客户打开 |
 | 一次 Lua 失败影响一整批 | 3、4 | 失败的批按现有单条失败的处理重试或回错误码；Lua 开头先检查 key 类型，避免中途失败 |
 | 按批写出改变了崩溃时哪些副作用已经发生 | 4 | 沿用 `CoreInboundDrBatchProduce` 已验证的模式：确认之前写出，没写出的不确认 |
 | 不写租约后同一条被两个 Core 同时处理 | 5 | 默认关；只有确认自动认领的空闲阈值不小于租约时间、处理中能续期后才打开；回归里加专门的并发用例 |
 | 集合 `idx:streams` 漏项 | 1 | 全量 SCAN 校正（启动和每 60 分钟）；积压监控里加一项“门铃里有、集合里没有”的检查 |
+
+## 8. 实现记录
+
+| 步 | 状态 | 说明 |
+|---|---|---|
+| 1 | 已实现（2026-12-04） | 写 stream 的 6 段 Lua（`xaddWithDoorbell`、`PRODUCE_ONCE`、`PRODUCE_DR_BATCH`、`RESULT_AND_ACK`、`RELEASE`、`RELEASE_TO`）改成 ZADD NX 门铃返回 1 时才 SADD `idx:streams`；全量校正时 stream 已不存在的，用一段 Lua 同时删掉集合成员和残留的门铃（`UNINDEX_GONE_STREAM_LUA`，脚本里再检查一次 stream 不存在）。outbox 认领用 `DEL 消息体 meta` 的返回值判断，去掉 EXISTS。DR 匹配数据删除不再 ZREM `drl:due`，残留成员由 MQM 任务认领时清掉。回归：`BacklogDoorbellIT` BD-10～14、`DrLookupIT` DL-10b/c |
+| 2 | 已实现（2026-12-04） | StreamAttempt 单条和按批认领改成先 HGETALL，再判断 `_done`、租约，需要时 HSET 租约 + EXPIRE，返回内容不变 |
+| 3 | 已实现（2026-12-04），默认关闭 | `StreamWriteBatcher`：每个进程每个主库一个队列，前一批在途时攒（最多 `StreamWriteBatchInFlight` 批在途），排队的第一个线程写下一批，每项 `pcall`。`StreamQueueManager.produce`（`mt:pending`、`core:results:*`、`core:inbound-dr`）和 `produceResultAndAck` 在 stream 的 ssid 参加时走它，调用方不变。配置见 3.1.1、《配置项说明》。回归：`StreamWriteBatchIT`（200 个线程并发写 6 次 Lua，一项失败不影响同批）；`StreamWriteBatchDefault=1` 时 Server、Client、Core 的 13 个套件 488 项通过 |
+| 4、5 | 未开始 | |
+

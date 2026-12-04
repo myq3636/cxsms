@@ -170,7 +170,11 @@ public class DrLookupIT extends ItSupport {
 		check(m5 == 1 && wdq.size() == 1 && "OUT-DL15".equals(wdq.get(0).getOutMsgID()) && jedis.zscore(DrLookup.LEGACY_DUE_ZSET, "drl:OUT-DL16") != null,
 				"DL-10a drl:due (before the upgrade): older than the interval moved, the young one stays (no burst at the upgrade)");
 		DrLookup.delete("OUT-DL16");
-		check(!jedis.exists("drl:OUT-DL16") && jedis.zcard(DrLookup.LEGACY_DUE_ZSET) == 0 && jedis.zcard(DrLookup.PROCESSING_ZSET) == 0,
-				"DL-10b its final DR deletes it from drl:due too");
+		check(!jedis.exists("drl:OUT-DL16") && jedis.zscore(DrLookup.LEGACY_DUE_ZSET, "drl:OUT-DL16") != null,
+				"DL-10b its final DR deletes the lookup; its drl:due member is left for the MQM job (no ZREM a DR)");
+		wdq.clear();
+		int m6 = DrLookup.moveDue(0L, m -> u.getMessageStoreManager().insertMessageToDB(m, "WDQ"));
+		check(m6 == 0 && wdq.isEmpty() && jedis.zcard(DrLookup.LEGACY_DUE_ZSET) == 0 && jedis.zcard(DrLookup.PROCESSING_ZSET) == 0,
+				"DL-10c the MQM job claims the member, finds no lookup and resolves it: nothing moved, nothing left (moved=" + m6 + ")");
 	}
 }

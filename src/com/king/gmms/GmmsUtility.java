@@ -1189,6 +1189,7 @@ public class GmmsUtility {
 			"SmppPduLogEnable", "SmppServerSessionKeeperShared", "SmppServerSendQueueMax",
 			"SmppServerSendQueueHighWater", "ServerDrAckOnResp", "SmppServerDrLivenessCheck",
 			"CoreInboundDrBatchLookup", "CoreInboundDrBatchProduce", "SmppServerSessionRegistryLuaCheck", "SmppServerSessionRegistryBatchMemo",
+			"StreamWriteBatchDefault", "StreamWriteBatchMaxWaitMs", "StreamWriteBatchMax", "StreamWriteBatchInFlight",
 			"ConfigFileStableCheckMs", "ReloadCustomerMaxRemovePercent",
 			"ClientOutboundWindowFullRetryMs", "MessageIdAheadWarnSeconds", "ModuleStopMaxWaitSeconds", "ModuleIndexRetainHours", "ModuleDrainMaxSeconds", "ModuleDrainDrWaitSeconds", "ModuleDrainSessionIntervalMs",
 			"ModuleShardConfirmSeconds", "ModuleShardIntervalSeconds", "ModuleOpLockSeconds",

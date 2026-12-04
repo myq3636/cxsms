@@ -60,23 +60,38 @@ public final class StreamAttempt {
 		DONE
 	}
 
-	// KEYS[1]=marker ARGV[1]=owner ARGV[2]=nowMs ARGV[3]=leaseMs ARGV[4]=ttlSeconds
-	private static final String CLAIM_LUA =
-			"if redis.call('HEXISTS', KEYS[1], '" + DONE + "') == 1 then return {'DONE'} end "
-			+ "local lease = redis.call('HGET', KEYS[1], '" + LEASE + "') "
-			+ "if lease then "
+	/**
+	 * Lua after "local all = HGETALL $K": sets decision to {'DONE'} or {'BUSY'}, else takes the lease (HSET + EXPIRE)
+	 * and puts the new lease into all (as an HGETALL after the HSET returned it).
+	 */
+	private static final String CLAIM_DECIDE_LUA =
+			"local decision = nil local lease = nil local leaseAt = 0 "
+			+ "for j = 1, #all, 2 do "
+			+ "  if all[j] == '" + DONE + "' then decision = {'DONE'} "
+			+ "  elseif all[j] == '" + LEASE + "' then lease = all[j + 1] leaseAt = j + 1 end "
+			+ "end "
+			+ "if not decision and lease then "
 			+ "  local sep = string.find(lease, '|', 1, true) "
 			+ "  if sep then "
 			+ "    local owner = string.sub(lease, 1, sep - 1) "
 			+ "    local at = tonumber(string.sub(lease, sep + 1)) "
-			+ "    if owner ~= ARGV[1] and at and tonumber(ARGV[2]) - at < tonumber(ARGV[3]) then "
-			+ "      return {'BUSY'} "
-			+ "    end "
+			+ "    if owner ~= ARGV[1] and at and tonumber(ARGV[2]) - at < tonumber(ARGV[3]) then decision = {'BUSY'} end "
 			+ "  end "
 			+ "end "
-			+ "redis.call('HSET', KEYS[1], '" + LEASE + "', ARGV[1] .. '|' .. ARGV[2]) "
-			+ "redis.call('EXPIRE', KEYS[1], ARGV[4]) "
-			+ "local all = redis.call('HGETALL', KEYS[1]) "
+			+ "if not decision then "
+			+ "  local mine = ARGV[1] .. '|' .. ARGV[2] "
+			+ "  redis.call('HSET', $K, '" + LEASE + "', mine) "
+			+ "  redis.call('EXPIRE', $K, ARGV[4]) "
+			+ "  if leaseAt > 0 then all[leaseAt] = mine else all[#all + 1] = '" + LEASE + "' all[#all + 1] = mine end "
+			+ "end ";
+
+	// KEYS[1]=marker ARGV[1]=owner ARGV[2]=nowMs ARGV[3]=leaseMs ARGV[4]=ttlSeconds. One HGETALL gives _done and the
+	// lease; on RUN the fields with the new lease (HSET + EXPIRE): 3 commands, was 5 (HEXISTS, HGET, HSET, EXPIRE, HGETALL;
+	// docs/减少每条消息Redis命令数设计.md 3.3, step 1)
+	private static final String CLAIM_LUA =
+			"local all = redis.call('HGETALL', KEYS[1]) "
+			+ CLAIM_DECIDE_LUA.replace("$K", "KEYS[1]")
+			+ "if decision then return decision end "
 			+ "table.insert(all, 1, 'RUN') "
 			+ "return all";
 
@@ -475,28 +490,10 @@ public final class StreamAttempt {
 	private static final String CLAIM_BATCH_LUA =
 			"local out = {} "
 			+ "for i = 1, #KEYS do "
-			+ "  local k = KEYS[i] "
-			+ "  if redis.call('HEXISTS', k, '" + DONE + "') == 1 then out[i] = {'DONE'} "
-			+ "  else "
-			+ "    local busy = false "
-			+ "    local lease = redis.call('HGET', k, '" + LEASE + "') "
-			+ "    if lease then "
-			+ "      local sep = string.find(lease, '|', 1, true) "
-			+ "      if sep then "
-			+ "        local owner = string.sub(lease, 1, sep - 1) "
-			+ "        local at = tonumber(string.sub(lease, sep + 1)) "
-			+ "        if owner ~= ARGV[1] and at and tonumber(ARGV[2]) - at < tonumber(ARGV[3]) then busy = true end "
-			+ "      end "
-			+ "    end "
-			+ "    if busy then out[i] = {'BUSY'} "
-			+ "    else "
-			+ "      redis.call('HSET', k, '" + LEASE + "', ARGV[1] .. '|' .. ARGV[2]) "
-			+ "      redis.call('EXPIRE', k, ARGV[4]) "
-			+ "      local all = redis.call('HGETALL', k) "
-			+ "      table.insert(all, 1, 'RUN') "
-			+ "      out[i] = all "
-			+ "    end "
-			+ "  end "
+			+ "  local all = redis.call('HGETALL', KEYS[i]) "
+			+ "  " + CLAIM_DECIDE_LUA.replace("$K", "KEYS[i]")
+			+ "  if decision then out[i] = decision "
+			+ "  else table.insert(all, 1, 'RUN') out[i] = all end "
 			+ "end "
 			+ "return out";
 

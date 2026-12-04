@@ -68,10 +68,12 @@ public class CoreOutboundOutboxManager {
         UNTRACKED
     }
 
-    // KEYS[1]=outbox KEYS[2]=zset KEYS[3]=meta KEYS[4]=done ARGV[1]=resultId ARGV[2]=ttl
+    // KEYS[1]=outbox KEYS[2]=zset KEYS[3]=meta KEYS[4]=done ARGV[1]=resultId ARGV[2]=ttl. The entry existed when DEL
+    // removed something (no EXISTS before: one command less, docs/减少每条消息Redis命令数设计.md 3.5 a). The entry and
+    // its meta are written together with the same TTL and deleted together; a meta outliving its entry by the moment
+    // between their expiries gives FIRST instead of UNTRACKED: processed either way
     private static final String CLAIM_LUA =
-            "if redis.call('EXISTS', KEYS[1]) == 1 then "
-            + "  redis.call('DEL', KEYS[1], KEYS[3]) "
+            "if redis.call('DEL', KEYS[1], KEYS[3]) > 0 then "
             + "  redis.call('ZREM', KEYS[2], KEYS[1]) "
             + "  redis.call('SETEX', KEYS[4], ARGV[2], ARGV[1]) "
             + "  return 'FIRST' "
