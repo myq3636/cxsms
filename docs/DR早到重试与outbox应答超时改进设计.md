@@ -147,3 +147,33 @@ MQM（active 的那个），每 EarlyDr.IntervalMs 取出到期的：
 - 早到 DR：写延迟队列失败（Redis 停掉） → DR 留在 pending 里，恢复后由 auto-claim 处理。
 
 改完后在服务器上用 4000 TPS 重跑：过载时只应表现为积压和延时变大，不应再有 2700 误判、DR 无主和状态 Redis 暴涨。之后再按 3500 TPS 跑 5 小时。
+
+## 7. 排队时间不算进 T（2026-12-05，已实现）
+
+**问题**：第 4 节的 `t0` 是 Client 收到 DR 的时间。积压时 DR 在 `stream:core:inbound-dr` 里排队超过 T，Core 第一次查找就已过了 `t0+T`，查不到直接丢弃（`[VDR-DROP] reason=no original at the first lookup`），MQM 一次都没查。PF013 7000 TPS 一小时（《性能测试部署与执行手册》10.12 第九次）这样丢了约 106 万条：外发结果在 `core:results` 里积压，原消息的 DR 匹配数据还没写，这些 DR 本来能匹配上。设计里“积压时自动减少”的假设（T 内没有结果就是孤儿 DR）把“通道没回 resp”和“Core 还没处理到 resp”混在了一起。
+
+**改法**：`EarlyDrQueue.offer` 里 `t0` 改为 Core 第一次查找这条 DR 的时间（不再用 Client 收到的时间），条目的 `end` 跟着变；第一次查不到一定进早到队列，MQM 在 +T/2、+T 各查一次，都找不到才丢弃。MQM 不用改。
+
+**还不够的地方**：外发结果的积压超过 T 时，MQM 两次也查不到，仍会丢。彻底的做法要把结果积压考虑进来（例如结果 stream 还有积压时不丢弃、往后推），另行设计。
+
+**实现**（2026-12-05）：`EarlyDrQueue.offer` 的到期 `q+T/2`、`end` = `q+T`，q 是 Core 这次查找的时间，不再有“第一次查找已过 `t0+T` 就丢弃”的分支（只剩没有 outMsgId 的直接丢弃）。Core 是否先自己查 WDQ 仍按 `t0`（Client 收到的时间）判断（`young`）：收到超过 T 的 DR 先查 WDQ，找不到再进队列；这样 MQM 只在 WDQ 里找到的 DR 写回后，Core 能在 WDQ 里匹配上，不会反复进队列。重复投递的同一条 DR 仍是一个条目，到期时间不变。回归：`EarlyDrIT` ED-01、02、04、05、06、11 改为按 q 检查，ED-05 改为“排队超过 T 的 DR 查 WDQ 后进队列，结果处理后写回并匹配上”。
+
+
+**原消息在 WDQ 的标记、MQM 随 DR 写回原消息**（2026-12-05，第二步，取代当天先写的“MQM 把 WDQ 里的原消息放回 Redis”）：
+
+正常情况下原消息在 Redis（DR 匹配数据）。在 WDQ 的只有：放满 `Redis_RetrieveRedisInterval` 被 MQM 搬过去的、离过期不到 10 分钟或序列化失败直接写进去的、写 Redis 失败退回写进去的。
+
+| 谁 | 做什么 |
+|---|---|
+| 写 WDQ 时 | `MessageStoreManager.insertMessageToDB` 写 WDQ 成功后，在 Redis 写标记 `drl:wdq:{outMsgId}`（值 1，过期时间跟原消息的有效期，至少 10 分钟），和 DR 匹配数据在同一个 report 主库。MQM 搬迁、Core 的各种兜底写入都经过这里。写 Redis 失败时标记多半也写不进去，这种原消息找不到 |
+| Core | DR 带着原消息（MQM 写回的）就直接用；否则查 Redis 的匹配数据，按批处理时匹配数据和标记在同一个 MGET 里读；没有匹配数据、有标记：Core 自己查 WDQ；都没有：进早到队列，不查 WDQ。有标记但 WDQ 里没有（写 WDQ 可能是异步的，行还没写进去）：收到不到 T 的不确认、留给重投，超过 T 的丢弃。最终 DR 处理完时匹配数据和标记一起删（删除的 Lua 里多一个 key） |
+| MQM（早到 DR） | 在 q+T/2、q+T 只查 Redis（一个 MGET），找到的把原消息作为 stream 字段 `original` 随 DR 写回 `core:inbound-dr`，Core 读成 `GmmsMessage.attachedOriginal`；**不查 WDQ**；两次都找不到就丢弃 |
+
+开销：标记的写在写 WDQ 时（不在每条消息的主路径上），读并进已有的 MGET，删并进已有的 Lua，每条最多多一两条最便宜的命令；数据库只在确定原消息在 WDQ 时查。回归：`EarlyDrIT` ED-03a（写回的 DR 带原消息，删掉 Redis 里的匹配数据后 Core 仍能匹配）、ED-05b、ED-11c（Core 不查 WDQ）、ED-08a/b/c（有标记时 Core 查 WDQ 匹配、最终 DR 删标记并清 WDQ 行；有标记但 WDQ 里没有：不到 T 留着重试，超过 T 丢弃）。
+
+**通道一直不回 DR：MQM 给过期 DR 时的标记**（2026-12-05）：WDQ 里的原消息到了有效期，MQM 的 `ExpiredMessageTask`（每 `WDQ.ExpiredMessageTask.Interval` 秒一轮，默认 60）按状态生成过期 DR（如提交成功的：客户支持过期 DR 给 EXPIRED，否则 DELIVERED），交给 Core 发给客户；这一行通道的最终有效期比客户长时改成 12000 `Retrieved` 保留（等通道迟到的 DR，`CleanMessageTask` 在 `DRClearTime` 小时后删），否则直接删。标记跟着走：
+
+- 标记的过期时间 = 原消息到有效期的时间 + `DRClearTime` 小时（默认 48），保留的行在这段时间里都找得到；
+- 直接删掉的行，`getExpiredMessage` 删完后按主库一次 Lua 删掉它们的标记（`DrLookup.deleteWdqMarks`）；之后到的通道 DR 没有标记，进早到队列，MQM 查两次 Redis 找不到就丢弃（客户已收到过期 DR），不再查数据库；
+- 每次查询的行数改为 `MQM.ExpiredMessageBatchSize`（默认 500；原来 WDQ 写死 50、其他表 100，每分钟最多约 100 条过期 DR）。
+

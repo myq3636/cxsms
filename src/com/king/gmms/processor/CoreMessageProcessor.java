@@ -385,8 +385,14 @@ public class CoreMessageProcessor {
 			else{
 				boolean deleteLookup = false;
 				boolean fromDb = false;
+				boolean markedInWdq = false;
 				if(isRedisEnable){
-					String object = com.king.gmms.messagequeue.DrLookup.get(finalMsg.getOutMsgID());
+					// a DR the MQM job wrote back carries its original (docs/DR早到重试与outbox应答超时改进设计.md 7)
+					String object = finalMsg.getAttachedOriginal();
+					boolean attached = object != null;
+					if (!attached) {
+						object = com.king.gmms.messagequeue.DrLookup.get(finalMsg.getOutMsgID());
+					}
 					if(object != null){
 						log.debug(finalMsg,
 								"TMP-DRLOOKUP inbound DR redis hit. msgId={}, in={}, out={}, rsid={}, status={}/{}, sender={}, recipient={}",
@@ -406,21 +412,24 @@ public class CoreMessageProcessor {
 								deleteLookup = true;
 							}
 							if (log.isInfoEnabled()) {
-								log.info(finalMsg, "[VDR-MATCH] outMsgId={} status={} rssid={} -> msgId={} ossid={} (redis)",
+								log.info(finalMsg, "[VDR-MATCH] outMsgId={} status={} rssid={} -> msgId={} ossid={} ({})",
 										finalMsg.getOutMsgID(), finalMsg.getStatusCode(), finalMsg.getRSsID(),
-										message.getMsgID(), message.getOSsID());
+										message.getMsgID(), message.getOSsID(), attached ? "early, written back with it" : "redis");
 							}
 						}
 					}else if (com.king.gmms.messagequeue.EarlyDrQueue.enabled()
-							&& com.king.gmms.messagequeue.EarlyDrQueue.young(finalMsg)) {
-						// not in Redis and received less than T ago: usually earlier than its submit result. Queued at once
-						// without a WDQ query; the MQM job looks in WDQ for the batch (docs/DR早到重试与outbox应答超时改进设计.md 4)
+							&& !(markedInWdq = com.king.gmms.messagequeue.DrLookup.inWdq(finalMsg.getOutMsgID()))) {
+						// not in Redis and no WDQ mark: its submit result is not processed yet. Queued without a WDQ query;
+						// the MQM job looks in Redis again and writes it back with its original
+						// (docs/DR早到重试与outbox应答超时改进设计.md 7; until 2026-12-05 Core looked in WDQ for every DR
+						// received more than T ago, one SQL a DR, nearly always in vain in a backlog)
 						if (log.isDebugEnabled()) {
 							log.debug(finalMsg, "[VDR-MATCH] outMsgId={} status={} rssid={} not in redis, early DR queued without a DB lookup",
 									finalMsg.getOutMsgID(), finalMsg.getStatusCode(), finalMsg.getRSsID());
 						}
 					}else{
-						// a DR that waited longer than T: the DB is tried here (after the lookup was moved to WDQ, ...)
+						// its original is in WDQ (its mark: written there, or moved after Redis_RetrieveRedisInterval), or no
+						// early DR queue (EarlyDr.Enable=false): the DB is tried here
 						if (log.isDebugEnabled()) {
 							log.debug(finalMsg, "[VDR-MATCH] outMsgId={} status={} rssid={} not in redis, looking up the DB",
 									finalMsg.getOutMsgID(), finalMsg.getStatusCode(), finalMsg.getRSsID());
@@ -451,6 +460,9 @@ public class CoreMessageProcessor {
 						log.info(finalMsg, "[VDR-MATCH] outMsgId={} -> msgId={} ossid={} (DB)", finalMsg.getOutMsgID(),
 								message.getMsgID(), message.getOSsID());
 					}
+					if (fromDb && isRedisEnable && GmmsStatus.ACCEPT.getCode() != finalMsg.getStatus().getCode()) {
+						deleteLookup = true;   // its WDQ mark goes with the final DR
+					}
 					mergeInboundDeliveryReport(message, finalMsg);
 					// the channel's error code -> the internal DR error code (and its status)
 					com.king.gmms.domain.DrErrorConfig.getInstance().applyVendorDr(message, finalMsg.getVendorErrorCode());
@@ -469,9 +481,21 @@ public class CoreMessageProcessor {
 					}
 					return processed;
 				} else {
+					if (markedInWdq) {
+						// marked in WDQ but not found there: its row is not written yet (WDQ inserts may be queued), left
+						// pending and retried; past T it is gone (its WDQ row handled meanwhile): dropped
+						if (com.king.gmms.messagequeue.EarlyDrQueue.young(finalMsg)) {
+							log.info(finalMsg, "[VDR-MATCH] outMsgId={} status={} rssid={} marked in WDQ, not found there yet: left pending",
+									finalMsg.getOutMsgID(), finalMsg.getStatusCode(), finalMsg.getRSsID());
+							return false;
+						}
+						log.warn(finalMsg, "[VDR-DROP] outMsgId={} status={} rssid={} reason=marked in WDQ, not found there",
+								finalMsg.getOutMsgID(), finalMsg.getStatusCode(), finalMsg.getRSsID());
+						return true;
+					}
 					// usually the DR came before its submit result was processed (the lookup entry is written then):
-					// the MQM job tries it again at t0+T/2 and t0+T, then it is dropped, not stored in SDQ
-					// (docs/DR早到重试与outbox应答超时改进设计.md 4); the same entry again (a redelivery) is one queue entry
+					// the MQM job tries it again at q+T/2 and q+T, then it is dropped, not stored in SDQ
+					// (docs/DR早到重试与outbox应答超时改进设计.md 4, 7); the same entry again (a redelivery) is one queue entry
 					if (isRedisEnable && com.king.gmms.messagequeue.EarlyDrQueue.enabled()) {
 						// ERROR (Redis): not handled, the entry stays pending and is retried; FOUND: the lookup was
 						// written meanwhile (the offer checks it in the same Lua), matched again now

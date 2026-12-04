@@ -315,5 +315,23 @@ Core、Server、Client 这边也会受益：同步往返少了，每个线程等
 | 2 | 已实现（2026-12-04） | StreamAttempt 单条和按批认领改成先 HGETALL，再判断 `_done`、租约，需要时 HSET 租约 + EXPIRE，返回内容不变 |
 | 3 | 已实现（2026-12-04），默认关闭 | `StreamWriteBatcher`：每个进程每个主库一个队列，前一批在途时攒（最多 `StreamWriteBatchInFlight` 批在途），排队的第一个线程写下一批，每项 `pcall`。`StreamQueueManager.produce`（`mt:pending`、`core:results:*`、`core:inbound-dr`）和 `produceResultAndAck` 在 stream 的 ssid 参加时走它，调用方不变。配置见 3.1.1、《配置项说明》。回归：`StreamWriteBatchIT`（200 个线程并发写 6 次 Lua，一项失败不影响同批）；`StreamWriteBatchDefault=1` 时 Server、Client、Core 的 13 个套件 488 项通过 |
 | 4 | 已实现（2026-12-05） | **routed MT 按批写**（`CoreRoutedBatchProduce`，默认 true）：`MTStreamConsumer` 处理一批时，`produceOnce` 写 `mt:routed` 改为记下（`deferRouted`），这批处理完、确认前每个 submit 主库一个 Lua（`PRODUCE_ROUTED_BATCH_LUA`：判重、XADD、门铃、outbox、防重字段）；routed 流和标记不在同一主库时，防重字段写在那里的标记副本 `{标记}:mt`（带过期，确认后删），所以 3.5 d 的立即补写（`flushNow` 的 HSET）也不再需要；单条重投时 `PRODUCE_ONCE_LUA` 多查一次这个副本（KEYS[7]，只读）。写失败的条目从这批的确认里去掉（`Batch.unfinish`），留给重投。**outbox 按批认领**（`CoreOutboxBatchClaim`，默认 true）：`ResultStreamConsumer` 一批里两条以上的 submit 结果，处理前按主库一个 Lua 认领（`CLAIM_BATCH_LUA`）。3.5 c（DR 匹配数据按批写）**没有做**：`DrLookup.put` 的调用方要用写入结果决定是否转 DB，推迟写入要改调用方，留到后面。回归：`RoutedBatchIT`、`RoutedBatch3IT`（3 个主库：副本路径、确认前崩溃后单条重投不重复、按批认领 FIRST / STALE）；Core 相关 25 个套件 700 项通过；`CoreFailoverIT` FT-06k 的前提改为发 3000 条、200 ms 时杀进程（Core 变快后 1500 条有时在 400 ms 内就处理完） |
-| 5 | 未开始 | |
+| 5 | 不做（2026-12-05） | |
+
+## 9. 压测结果（2026-12-05）
+
+7000 TPS、PF013（2000 个客户和通道建连接、10 对发送）、两台机器、3 个主库，第 1～4 步都打开（含 `StreamWriteBatchDefault=1`），和改动前同条件对比（《性能测试部署与执行手册》10.12 第七次）：
+
+| 项 | 改动前 | 改动后 |
+|---|---|---|
+| 每条 MT 的客户端调用（1 秒 MONITOR） | submit 约 5.2，report 约 4.2 | submit 约 3.8，report 约 3.1 |
+| report 主库 136 秒内的命令 | 1487 万（A）/ 1518 万（B） | 1180 万 / 1085 万（-21% / -29%） |
+| 提交 → 通道 p99 | 696 ms | 149 ms |
+| 积压增长 | +775/s | +818/s |
+| Redis 主库 CPU | A 89～91%，B 80～82% | A 87～89%，B 70～78% |
+
+- 少了约 1/4 的调用、20%～30% 的 report 命令，比第 4 节的估计（调用少 50%）少：写 stream 合并平均每次只合到 1.1～1.4 条（`StreamWriteBatchInFlight=2` 下多数写入不用排队），Core 写 routed 每批约 1.7 条，删除标记副本每条 MT 多约 0.4 次调用；
+- 吞吐没变：A 的 4 个主库仍被 CPU 争抢卡在 87%～89%，Core 处理 DR 和结果的积压照旧。要提高 7000 TPS 下的吞吐，先做部署上的调整（A 的一个 report 主库挪到 B），命令数的优化在 B 档 CPU 上才体现得出来；
+- 可以继续的：`StreamWriteBatchInFlight=1` 让合并更多；标记副本的删除并进下一次写入；DR 匹配数据按批写（3.5 c）。
+
+再加上部署调整（report 主库 A:8398 换到 B，A 上只留 1 个 report 主库）和 `StreamWriteBatchInFlight=1`：7000 TPS 10 分钟**稳定**（积压 -39/s、最多 8.5 万，提交 → 通道 p99 119 ms；《性能测试部署与执行手册》10.12 第八次）。命令数的优化让 B 档 CPU 上的主库有了余量（B 的两个 report 主库 77%～78%），配合把主库从 A 挪走才体现成吞吐。
 

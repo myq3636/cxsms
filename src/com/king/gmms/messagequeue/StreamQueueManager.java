@@ -266,6 +266,20 @@ public class StreamQueueManager {
 		return produce(key, msg, false);
 	}
 
+	/** stream field of a vendor DR written back by the MQM job: its original (serialized), read into GmmsMessage.attachedOriginal */
+	public static final String ORIGINAL_FIELD = "original";
+
+	/** a vendor DR the MQM job matched (early DR): written back with its original, so Core does not look it up again */
+	public boolean produceInboundDeliveryReport(GmmsMessage msg, String original) {
+		stampIn(msg);
+		String key = getInboundDrQueue(msg);
+		Map<String, String> extra = new HashMap<String, String>();
+		if (original != null) {
+			extra.put(ORIGINAL_FIELD, original);
+		}
+		return produce(key, msg, false, extra);
+	}
+
 	/** the time the message entered the gateway (an MT at the Server, a vendor DR at the Client), for e2e latencies */
 	private static void stampIn(GmmsMessage msg) {
 		if (msg != null && msg.getInTimeMs() <= 0) {
@@ -1606,6 +1620,7 @@ public class StreamQueueManager {
 					msg.setRedisStreamID(se.getID().toString());
 					msg.setRedisStreamKey(entry.getKey());
 					msg.setRedisFence(parseStreamFence(se.getFields().get("fence"))); // C-9
+					msg.setAttachedOriginal(se.getFields().get(ORIGINAL_FIELD));
 					msg.setRedisStreamMessageType(msg.getMessageType());
 					messages.add(msg);
 					incrementStreamCounter(MetricsNames.FLOW_IN, entry.getKey(), msg, MetricsNames.ACTION_READ);
@@ -1635,6 +1650,7 @@ public class StreamQueueManager {
 		dlq.put("createdAt", String.valueOf(System.currentTimeMillis()));
 		if (fields != null) {
 			copyIfPresent(dlq, fields, "fence");
+			copyIfPresent(dlq, fields, ORIGINAL_FIELD);
 			copyIfPresent(dlq, fields, "type");
 		}
 		if (!isBlank(detail)) {
@@ -2634,6 +2650,7 @@ public class StreamQueueManager {
 				msg.setRedisStreamID(se.getID().toString());
 				msg.setRedisStreamKey(streamKey);
 				msg.setRedisFence(parseStreamFence(se.getFields().get("fence"))); // C-9
+				msg.setAttachedOriginal(se.getFields().get(ORIGINAL_FIELD));
 				msg.setRedisStreamMessageType(msg.getMessageType());
 				messages.add(msg);
 				logStreamTrace("STREAM-CLAIM", streamKey, groupName, consumerName,
@@ -2702,6 +2719,7 @@ public class StreamQueueManager {
 				msg.setRedisStreamID(se.getID().toString());
 				msg.setRedisStreamKey(streamKey);
 				msg.setRedisFence(parseStreamFence(se.getFields().get("fence"))); // C-9
+				msg.setAttachedOriginal(se.getFields().get(ORIGINAL_FIELD));
 				msg.setRedisStreamMessageType(msg.getMessageType());
 				messages.add(msg);
 				logStreamTrace("STREAM-CLAIM", streamKey, groupName, consumerName,

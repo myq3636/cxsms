@@ -2002,6 +2002,15 @@ public class MessageStoreManager extends DataManager {
 			if (log.isDebugEnabled()) {
 				log.debug(message, "inserted into {}", table);
 			}
+			if (WDQ.equalsIgnoreCase(table) && message.getOutMsgID() != null && isRedisEnable) {
+				// Core looks in WDQ for a DR only with this mark (docs/DR早到重试与outbox应答超时改进设计.md 7). It lives as
+				// long as the row may: to the expiry, then DRClearTime (h) for a row kept for the channel's late DR
+				// (StatusCode 12000, deleted by CleanMessageTask); a row deleted at the expiry deletes its mark
+				// (getExpiredMessage)
+				int keep = gmmsUtility.getRedisExpireTime(message)
+						+ Integer.parseInt(gmmsUtility.getModuleProperty("DRClearTime", "48").trim()) * 3600;
+				com.king.gmms.messagequeue.DrLookup.markInWdq(message.getOutMsgID(), keep);
+			}
 			return true;
 		} catch (Exception e) {
 			log.error(message, "Error in executing:" + strSQL, e);
@@ -2739,6 +2748,8 @@ public class MessageStoreManager extends DataManager {
 		ArrayList<GmmsMessage> messages = new ArrayList<GmmsMessage>();
 		ArrayList<Integer> deleteMessageIds = new ArrayList<Integer>();
 		ArrayList<Integer> updateMessageIds = new ArrayList<Integer>();
+		// the outMsgIds of the WDQ rows deleted here: their WDQ marks go too (docs/DR早到重试与outbox应答超时改进设计.md 7)
+		ArrayList<String> deletedOutMsgIds = new ArrayList<String>();
 		int defaultExpireTime = gmmsUtility.getExpireTimeInMinute();
 		int defaultFinalExpireTime = gmmsUtility.getFinalExpireTimeInMinute();
 		String[] sqlStr = null;
@@ -2753,7 +2764,7 @@ public class MessageStoreManager extends DataManager {
 					+ "DeliveryReport = 1 AND Split < 2 AND O_A2P IN ("
 					+ gmmsUtility.getCustomerManager().getCurrentA2Ps()
 					+ ") AND " + expire + " AND " + notFinalExpire
-					+ " ORDER BY DateIn ASC limit 50 ";
+					+ " ORDER BY DateIn ASC limit " + expiredBatchSize() + " ";
 
 			sqlStr[1] = "SELECT * FROM " + table
 					+ " WHERE ActionCode != 0 AND "
@@ -2761,7 +2772,7 @@ public class MessageStoreManager extends DataManager {
 					+ "O_A2P NOT IN ("
 					+ gmmsUtility.getCustomerManager().getCurrentA2Ps()
 					+ ") AND " + expire + " AND " + before
-					+ " ORDER BY DateIn ASC limit 50 ";
+					+ " ORDER BY DateIn ASC limit " + expiredBatchSize() + " ";
 
 		} else {
 			sqlStr = new String[1];
@@ -2769,7 +2780,7 @@ public class MessageStoreManager extends DataManager {
 					+ " WHERE ActionCode != 0 AND " + getExpireSql() + " AND "
 					+ getNoFinalExpireSql()
 					+ " AND DeliveryReport = 1 AND Split < 2 "
-					+ " ORDER BY DateIn ASC limit 100 ";
+					+ " ORDER BY DateIn ASC limit " + expiredBatchSize() + " ";
 
 		}
 		if (log.isTraceEnabled()) {
@@ -2869,6 +2880,9 @@ public class MessageStoreManager extends DataManager {
 						updateMessageIds.add(rs.getInt("ID"));
 					} else {
 						deleteMessageIds.add(rs.getInt("ID"));
+						if (WDQ.equalsIgnoreCase(table) && newMsg.getOutMsgID() != null) {
+							deletedOutMsgIds.add(newMsg.getOutMsgID());
+						}
 					}
 				}
 			}
@@ -2890,7 +2904,20 @@ public class MessageStoreManager extends DataManager {
 		} else {
 			updateStatusToRetrived(updateMessageIds, table);
 			clearMessages(deleteMessageIds, table);
+			if (isRedisEnable && !deletedOutMsgIds.isEmpty()) {
+				com.king.gmms.messagequeue.DrLookup.deleteWdqMarks(deletedOutMsgIds);
+			}
 			return messages;
+		}
+	}
+
+	/** MQM.ExpiredMessageBatchSize (default 500): rows a query of getExpiredMessage takes (were 50 for WDQ, 100 for the others) */
+	private int expiredBatchSize() {
+		try {
+			int n = Integer.parseInt(gmmsUtility.getCommonProperty("MQM.ExpiredMessageBatchSize", "500").trim());
+			return n > 0 ? n : 500;
+		} catch (Exception e) {
+			return 500;
 		}
 	}
 

@@ -1188,7 +1188,7 @@ public class GmmsUtility {
 			"ServerStreamTaskMaxBatches", "ServerStreamTaskMaxMs",
 			"SmppPduLogEnable", "SmppServerSessionKeeperShared", "SmppServerSendQueueMax",
 			"SmppServerSendQueueHighWater", "ServerDrAckOnResp", "SmppServerDrLivenessCheck",
-			"CoreInboundDrBatchLookup", "CoreInboundDrBatchProduce", "CoreRoutedBatchProduce", "CoreOutboxBatchClaim", "SmppServerSessionRegistryLuaCheck", "SmppServerSessionRegistryBatchMemo",
+			"CoreInboundDrBatchLookup", "CoreInboundDrBatchProduce", "CoreRoutedBatchProduce", "CoreOutboxBatchClaim", "MQM.ExpiredMessageBatchSize", "SmppServerSessionRegistryLuaCheck", "SmppServerSessionRegistryBatchMemo",
 			"StreamWriteBatchDefault", "StreamWriteBatchMaxWaitMs", "StreamWriteBatchMax", "StreamWriteBatchInFlight",
 			"ConfigFileStableCheckMs", "ReloadCustomerMaxRemovePercent",
 			"ClientOutboundWindowFullRetryMs", "MessageIdAheadWarnSeconds", "ModuleStopMaxWaitSeconds", "ModuleIndexRetainHours", "ModuleDrainMaxSeconds", "ModuleDrainDrWaitSeconds", "ModuleDrainSessionIntervalMs",

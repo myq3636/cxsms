@@ -88,6 +88,8 @@ public class GmmsMessage extends MessageBase {
 	protected long redisFence = -1L; // C-9: 该消息所属 MQM 任期纪元(来自 stream 字段, 非序列化); -1=缺失
 	protected transient String redisStreamMessageType = null; // metrics hint: original type read from Redis
 	protected transient String redisStreamKey = null; // the stream it was read from: its MQ master (docs/Redis多主分片设计.md)
+	/** a vendor DR written back by the MQM job: its original (serialized), so Core does not look it up (docs/DR早到重试与outbox应答超时改进设计.md 7) */
+	protected transient String attachedOriginal = null;
 	
 	
 //	protected boolean inClientPull = false;
@@ -727,6 +729,14 @@ public class GmmsMessage extends MessageBase {
 
 	public void setContentIsChanged(boolean contentIsChanged) {
 		this.contentIsChanged = contentIsChanged;
+	}
+
+	public String getAttachedOriginal() {
+		return attachedOriginal;
+	}
+
+	public void setAttachedOriginal(String attachedOriginal) {
+		this.attachedOriginal = attachedOriginal;
 	}
 
 	public void setOriginalQueue(String originalQueue) {

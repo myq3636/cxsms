@@ -38,6 +38,12 @@ public final class DrLookup {
 	/** score: dateIn (ms); the lookups written before 2026-11-26 */
 	public static final String LEGACY_DUE_ZSET = "drl:due";
 	public static final String PROCESSING_ZSET = "drl:due:processing";
+	/**
+	 * drl:wdq:{outMsgId}: the original is in WDQ (written there instead of Redis, or moved there after
+	 * Redis_RetrieveRedisInterval): Core looks in WDQ only for a DR with this mark, the others go to the early DR queue
+	 * (docs/DR早到重试与outbox应答超时改进设计.md 7). Deleted with the lookup after the final DR.
+	 */
+	public static final String WDQ_MARK_PREFIX = "drl:wdq:";
 	/** a lookup lives this much longer than its time to go to WDQ, so the MQM job still reads it then */
 	static final int TTL_MARGIN_SECONDS = 600;
 
@@ -47,16 +53,16 @@ public final class DrLookup {
 			+ "redis.call('ZADD', KEYS[2], ARGV[3], KEYS[1]) "
 			+ "return 1";
 
-	// KEYS[1]=entry KEYS[2]=due. Not the member of processing: one claimed by the MQM job meanwhile is moved with the
+	// KEYS[1]=entry KEYS[2]=due KEYS[3]=its WDQ mark. Not the member of processing: one claimed by the MQM job meanwhile is moved with the
 	// value it already read either way, and its RESOLVE removes the member. Not the member of the legacy due set
 	// (drl:due, written before 2026-11-26) either: the MQM job claims it, finds no value and resolves it (one command
 	// less a DR, docs/减少每条消息Redis命令数设计.md 3.5 b)
 	private static final String DELETE_LUA =
-			"redis.call('DEL', KEYS[1]) redis.call('ZREM', KEYS[2], KEYS[1]) return 1";
+			"redis.call('DEL', KEYS[1], KEYS[3]) redis.call('ZREM', KEYS[2], KEYS[1]) return 1";
 
-	// KEYS[1]=due ARGV = entries: DELETE_LUA for each
+	// KEYS[1]=due ARGV = pairs entry, its WDQ mark: DELETE_LUA for each
 	private static final String DELETE_BATCH_LUA =
-			"for i = 1, #ARGV do redis.call('DEL', ARGV[i]) redis.call('ZREM', KEYS[1], ARGV[i]) end return #ARGV";
+			"for i = 1, #ARGV, 2 do redis.call('DEL', ARGV[i], ARGV[i + 1]) redis.call('ZREM', KEYS[1], ARGV[i]) end return #ARGV / 2";
 
 	/** the batch of vendor DRs being processed on this thread */
 	private static final ThreadLocal<BatchScope> batch = new ThreadLocal<BatchScope>();
@@ -64,6 +70,8 @@ public final class DrLookup {
 	private static final class BatchScope {
 		/** outMsgId -> its lookup read at the start of the batch (only the ones found); taken by the first get */
 		final Map<String, String> found = new HashMap<String, String>();
+		/** outMsgIds read with their WDQ mark at the start of the batch */
+		final Set<String> inWdq = new HashSet<String>();
 		/** deleted in this batch: get finds none, as after a delete */
 		final Set<String> deleted = new HashSet<String>();
 		final Map<RedisConnection, List<String>> deletes = new LinkedHashMap<RedisConnection, List<String>>();
@@ -102,6 +110,56 @@ public final class DrLookup {
 
 	public static String key(String outMsgId) {
 		return PREFIX + outMsgId;
+	}
+
+	public static String wdqMarkKey(String outMsgId) {
+		return WDQ_MARK_PREFIX + outMsgId;
+	}
+
+	/**
+	 * The original of outMsgId was written to WDQ: its mark, for ttlSeconds (the original's time to its expiry). A Redis
+	 * error is logged: without the mark Core sends the DR to the early DR queue, which does not look in WDQ.
+	 */
+	public static void markInWdq(String outMsgId, int ttlSeconds) {
+		if (outMsgId == null || outMsgId.isEmpty()) {
+			return;
+		}
+		try {
+			master(outMsgId).setString(wdqMarkKey(outMsgId), "1", Math.max(ttlSeconds, TTL_MARGIN_SECONDS));
+		} catch (Exception e) {
+			log.warn("WDQ mark not written to the report Redis. out={}", outMsgId, e);
+		}
+	}
+
+	/** the WDQ rows of these outMsgIds were deleted (the MQM job gave their expired DRs): their marks deleted, one Lua a master */
+	public static void deleteWdqMarks(java.util.Collection<String> outMsgIds) {
+		Map<RedisConnection, List<String>> byMaster = new LinkedHashMap<RedisConnection, List<String>>();
+		for (String id : outMsgIds) {
+			if (id != null && !id.isEmpty()) {
+				byMaster.computeIfAbsent(master(id), k -> new ArrayList<String>()).add(wdqMarkKey(id));
+			}
+		}
+		for (Map.Entry<RedisConnection, List<String>> e : byMaster.entrySet()) {
+			try {
+				e.getKey().evalScript(DELETE_KEYS_LUA, e.getValue(), new ArrayList<String>());
+			} catch (Exception ex) {
+				log.warn("WDQ marks not deleted, they expire by their TTL. keys={}", e.getValue().size(), ex);
+			}
+		}
+	}
+
+	private static final String DELETE_KEYS_LUA = "for i = 1, #KEYS do redis.call('DEL', KEYS[i]) end return #KEYS";
+
+	/** whether the original of outMsgId is in WDQ (its mark; read ahead in a batch) */
+	public static boolean inWdq(String outMsgId) {
+		if (outMsgId == null) {
+			return false;
+		}
+		BatchScope b = batch.get();
+		if (b != null && b.inWdq.contains(outMsgId)) {
+			return true;
+		}
+		return master(outMsgId).getString(wdqMarkKey(outMsgId)) != null;
 	}
 
 	/** the report MQ master of a Core shard (shard % masters, not the stream mapping: read and written only through here): its DR scheduling data */
@@ -188,11 +246,13 @@ public final class DrLookup {
 		if (b != null) {
 			if (b.deleted.add(outMsgId)) {
 				b.found.remove(outMsgId);
-				b.deletes.computeIfAbsent(master(outMsgId), k -> new ArrayList<String>()).add(key(outMsgId));
+				List<String> d = b.deletes.computeIfAbsent(master(outMsgId), k -> new ArrayList<String>());
+				d.add(key(outMsgId));
+				d.add(wdqMarkKey(outMsgId));
 			}
 			return;
 		}
-		master(outMsgId).evalScript(DELETE_LUA, Arrays.asList(key(outMsgId), DUE_ZSET), new ArrayList<String>());
+		master(outMsgId).evalScript(DELETE_LUA, Arrays.asList(key(outMsgId), DUE_ZSET, wdqMarkKey(outMsgId)), new ArrayList<String>());
 	}
 
 	/** CoreInboundDrBatchLookup: the lookups of a batch of vendor DRs read and deleted together */
@@ -214,15 +274,23 @@ public final class DrLookup {
 			}
 		}
 		for (Map.Entry<RedisConnection, List<String>> e : byMaster.entrySet()) {
+			// the lookups and their WDQ marks in the same MGET
 			List<String> keys = new ArrayList<String>();
 			for (String id : e.getValue()) {
 				keys.add(key(id));
 			}
+			for (String id : e.getValue()) {
+				keys.add(wdqMarkKey(id));
+			}
+			int n = e.getValue().size();
 			try {
 				List<String> values = e.getKey().mgetStrict(keys);
-				for (int i = 0; i < e.getValue().size() && values != null && i < values.size(); i++) {
+				for (int i = 0; i < n && values != null && i < values.size(); i++) {
 					if (values.get(i) != null) {
 						b.found.put(e.getValue().get(i), values.get(i));
+					}
+					if (n + i < values.size() && values.get(n + i) != null) {
+						b.inWdq.add(e.getValue().get(i));
 					}
 				}
 			} catch (Exception ex) {
@@ -246,6 +314,31 @@ public final class DrLookup {
 						e.getValue().size(), ex);
 			}
 		}
+	}
+
+	/** outMsgId -> its lookup (serialized original), for those that have one: one MGET per master (the MQM job's early DRs) */
+	public static Map<String, String> values(List<String> outMsgIds) {
+		Map<String, String> found = new HashMap<String, String>();
+		if (outMsgIds == null || outMsgIds.isEmpty()) {
+			return found;
+		}
+		Map<RedisConnection, List<String>> byMaster = new LinkedHashMap<RedisConnection, List<String>>();
+		for (String id : outMsgIds) {
+			byMaster.computeIfAbsent(master(id), k -> new ArrayList<String>()).add(id);
+		}
+		for (Map.Entry<RedisConnection, List<String>> e : byMaster.entrySet()) {
+			List<String> keys = new ArrayList<String>();
+			for (String id : e.getValue()) {
+				keys.add(key(id));
+			}
+			List<String> v = e.getKey().mgetStrict(keys);
+			for (int i = 0; i < e.getValue().size() && v != null && i < v.size(); i++) {
+				if (v.get(i) != null) {
+					found.put(e.getValue().get(i), v.get(i));
+				}
+			}
+		}
+		return found;
 	}
 
 	/** the outMsgIds that have a lookup: one MGET per master */

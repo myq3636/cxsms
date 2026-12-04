@@ -2,6 +2,7 @@ package com.king.gmms.messagequeue;
 
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.Map;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Set;
@@ -21,14 +22,14 @@ import com.king.redis.SerializableHandler;
 
 /**
  * Vendor DRs that came before their submit result was processed (no DR lookup entry yet), on the state Redis
- * (docs/DR早到重试与outbox应答超时改进设计.md 4). With T the response timeout of the DR's channel
- * ({@link A2PCustomerInfo#getSubmitRespTimeoutMs}) and t0 the time the Client received the DR, Core puts one here
- * ({@link #offer}) due at t0+T/2; the MQM job (EarlyDrDispatcher) takes the due ones ({@link #dispatchDue}), looks for
+ * (docs/DR早到重试与outbox应答超时改进设计.md 4, 7). With T the response timeout of the DR's channel
+ * ({@link A2PCustomerInfo#getSubmitRespTimeoutMs}) and q the time Core looked for its original, Core puts one here
+ * ({@link #offer}) due at q+T/2; the MQM job (EarlyDrDispatcher) takes the due ones ({@link #dispatchDue}), looks for
  * their originals itself (Redis, then WDQ) and writes only the matched ones back to stream:core:inbound-dr; one not
- * matched is due again at t0+T, and dropped after it. Whether to try again goes by the time only: a DR that waited in a
- * backlog is tried fewer times, never more, and the DRs without an original never go back to Core.
+ * matched is due again at q+T, and dropped after it. Whether to try again goes by the time only (two tries after Core's
+ * lookup, however long the DR waited before it), and the DRs without an original never go back to Core.
  *
- * <p>dr:early:{id} (hash: body, end = t0+T) with its member in zset:dr:early (score: when it is due). The MQM job moves
+ * <p>dr:early:{id} (hash: body, end = q+T) with its member in zset:dr:early (score: when it is due). The MQM job moves
  * the due ones to zset:dr:early:processing (score: the end of its claim) and deletes them once settled; a claim that
  * ran out (MQM stopped) is moved back.
  *
@@ -131,10 +132,7 @@ public final class EarlyDrQueue {
 		return DEFAULT_WAIT_MS;
 	}
 
-	/**
-	 * Before t0+T: Core does not look in WDQ for a DR it did not find in Redis, it queues it at once; the MQM job looks
-	 * in WDQ for a whole batch with one query at t0+T/2 (no SQL per early DR when the results lag)
-	 */
+	/** received less than T ago (t0: the Client's time) */
 	public static boolean young(GmmsMessage dr) {
 		long now = System.currentTimeMillis();
 		return now < receivedAt(dr, now) + waitMs(dr);
@@ -147,17 +145,20 @@ public final class EarlyDrQueue {
 	}
 
 	/**
-	 * Core, the DR has no original (Redis and WDQ): queue it for a try at t0+T/2 (or t0+T when that is past), or drop it
-	 * when t0+T is past too.
+	 * Core, the DR has no original (Redis, and WDQ for one received more than T ago): queue it for a try at q+T/2 and one
+	 * at q+T, q being now, Core's lookup. The time the DR waited in stream:core:inbound-dr does not count: in a backlog its
+	 * submit result waits too, the lookup is written when that is processed (until 2026-12-05 q was t0, when the Client
+	 * received the DR, and a DR that waited longer than T was dropped at once, its original never looked for again:
+	 * docs/DR早到重试与outbox应答超时改进设计.md 7). A redelivered DR keeps the entry it has.
 	 */
 	public static Offer offer(GmmsMessage dr) {
 		startStats();
 		long now = System.currentTimeMillis();
 		long t = waitMs(dr);
 		long t0 = receivedAt(dr, now);
-		long end = t0 + t;
-		if (now >= end || dr.getOutMsgID() == null) {
-			drop(dr, now - t0, t, "no original at the first lookup");
+		long end = now + t;
+		if (dr.getOutMsgID() == null) {
+			drop(dr, now - t0, t, "no outMsgId");
 			return Offer.DROPPED;
 		}
 		RedisConnection r = redis(dr.getOutMsgID());
@@ -170,7 +171,7 @@ public final class EarlyDrQueue {
 			log.warn(dr, "[VDR-EARLY] not queued, no Redis: left pending. outMsgId={}", dr.getOutMsgID());
 			return Offer.ERROR;
 		}
-		long due = now < t0 + t / 2 ? t0 + t / 2 : end;
+		long due = now + t / 2;
 		// only a safety net (an entry is deleted once settled): an hour at least, so that a lagging MQM job finds it
 		long ttlMs = Math.max(TimeUnit.HOURS.toMillis(1), t + longProperty("EarlyDr.ClaimTimeoutMs", 60000L) + 60000L);
 		try {
@@ -186,8 +187,8 @@ public final class EarlyDrQueue {
 			if (Long.valueOf(1L).equals(n)) {
 				queued.incrementAndGet();
 				if (log.isInfoEnabled()) {
-					log.info(dr, "[VDR-EARLY] outMsgId={} status={} rssid={} has no original yet, tried again at +{} ms{}",
-							dr.getOutMsgID(), dr.getStatusCode(), dr.getRSsID(), due - t0, due < end ? " and +" + t + " ms" : "");
+					log.info(dr, "[VDR-EARLY] outMsgId={} status={} rssid={} has no original yet (received {} ms ago), tried again at +{} ms and +{} ms",
+							dr.getOutMsgID(), dr.getStatusCode(), dr.getRSsID(), now - t0, t / 2, t);
 				}
 			}
 			return Offer.QUEUED;
@@ -218,7 +219,7 @@ public final class EarlyDrQueue {
 
 	/**
 	 * MQM job: the due DRs (at most EarlyDr.BatchSize): the ones whose original is there now are written back to
-	 * stream:core:inbound-dr, the others are due again at t0+T or dropped after it. Returns how many were claimed. On
+	 * stream:core:inbound-dr, the others are due again at q+T (their end) or dropped after it. Returns how many were claimed. On
 	 * an error the claimed ones come back after EarlyDr.ClaimTimeoutMs.
 	 */
 	public static int dispatchDue() {
@@ -259,19 +260,21 @@ public final class EarlyDrQueue {
 				outMsgIds.add(dr.getOutMsgID());
 			}
 		}
-		Set<String> found;
+		final java.util.Map<String, String> found;
 		try {
 			found = originals(outMsgIds);
 		} catch (Exception e) {
 			log.warn("[VDR-EARLY] original lookup failed, {} DR(s) tried again after the claim", due.size(), e);
 			return due.size();
 		}
-		// the matched ones are written back in parallel (EarlyDr.WriteBackThreads): one XADD each
+		// the matched ones are written back in parallel (EarlyDr.WriteBackThreads): one XADD each, with the original found,
+		// so that Core uses it and does not look it up again (docs/DR早到重试与outbox应答超时改进设计.md 7)
 		final StreamQueueManager q = StreamQueueManager.getInstance();
 		java.util.Map<Due, java.util.concurrent.Future<Boolean>> written = new java.util.HashMap<Due, java.util.concurrent.Future<Boolean>>();
 		for (final Due d : due) {
-			if (d.dr != null && found.contains(d.dr.getOutMsgID())) {
-				written.put(d, writeBackPool().submit(() -> q.produceInboundDeliveryReport(d.dr)));
+			final String original = d.dr == null ? null : found.get(d.dr.getOutMsgID());
+			if (original != null) {
+				written.put(d, writeBackPool().submit(() -> q.produceInboundDeliveryReport(d.dr, original)));
 			}
 		}
 		List<String> resolve = new ArrayList<String>();
@@ -339,23 +342,12 @@ public final class EarlyDrQueue {
 		return p;
 	}
 
-	/** the outMsgIds that have an original: their DR lookups (one MGET a Redis, DrLookup.existing), the others in WDQ with one query */
-	private static Set<String> originals(List<String> outMsgIds) throws Exception {
-		Set<String> found = new HashSet<String>();
-		if (outMsgIds.isEmpty()) {
-			return found;
-		}
-		found.addAll(DrLookup.existing(outMsgIds));
-		List<String> missing = new ArrayList<String>();
-		for (String id : outMsgIds) {
-			if (!found.contains(id)) {
-				missing.add(id);
-			}
-		}
-		if (!missing.isEmpty()) {
-			found.addAll(GmmsUtility.getInstance().getMessageStoreManager().existingOutMsgIDs(missing));
-		}
-		return found;
+	/**
+	 * outMsgId -> its original (serialized), for those whose DR lookup is in Redis now: one MGET a report master. WDQ is not
+	 * looked in: an original written there has its WDQ mark and Core looks in WDQ itself (docs/DR早到重试与outbox应答超时改进设计.md 7).
+	 */
+	private static Map<String, String> originals(List<String> outMsgIds) {
+		return outMsgIds.isEmpty() ? new java.util.HashMap<String, String>() : DrLookup.values(outMsgIds);
 	}
 
 	/** a [VDR-EARLY-STATS] line each minute with something to count (WARN when DRs were dropped) */
