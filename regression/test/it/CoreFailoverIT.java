@@ -139,9 +139,10 @@ public class CoreFailoverIT extends CoreBizSupport {
 
 			// ---- killed, its shard moved to the other Core by hand ----
 			final List<String> moved = new ArrayList<>();
-			sender = new Thread(() -> moved.addAll(send("D", 1500)));
+			// more MTs, killed sooner than in 06h: the Core restarted there is warm and drained 1500 within 400 ms at times
+			sender = new Thread(() -> moved.addAll(send("D", 3000)));
 			sender.start();
-			Thread.sleep(400);
+			Thread.sleep(200);
 			kill(n1);
 			sender.join();
 			check(backlog(0) > 0, "FT-06k killed again under load: shard 0 waits: " + backlog(0));

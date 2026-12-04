@@ -536,8 +536,8 @@ public final class StreamAttempt {
 		private final List<GmmsMessage> toAck = new ArrayList<GmmsMessage>();
 		private final List<String> toAckIds = new ArrayList<String>();
 		private final List<String> toAckMarkers = new ArrayList<String>();
-		/** after-done actions of the entries whose flags stay in memory ({@link #finished}): run once they are acked */
-		private final List<Runnable> afterAck = new ArrayList<Runnable>();
+		/** after-done actions ({entry message, action}) of the entries whose flags stay in memory ({@link #finished}): run once they are acked */
+		private final List<Object[]> afterAck = new ArrayList<Object[]>();
 
 		private Batch(String streamKey, String group, RedisConnection redis, boolean trackDone, String owner, long claimedAt) {
 			this.streamKey = streamKey;
@@ -634,7 +634,9 @@ public final class StreamAttempt {
 			String id = readIds.get(msg);
 			Object[] c = claims.get(id);
 			if (a != null && flagsInMemory(a)) {
-				afterAck.addAll(a.afterDone);
+				for (Runnable action : a.afterDone) {
+					afterAck.add(new Object[] { msg, action });
+				}
 			} else if (a != null) {
 				a.flush(false, a.trackDone);
 				for (Runnable action : a.afterDone) {
@@ -669,6 +671,30 @@ public final class StreamAttempt {
 			return true;
 		}
 
+		/**
+		 * A finished entry not to be acked after all (its routed MT was not written with the batch,
+		 * StreamQueueManager.flushRoutedBatch): left pending for a redelivery, its in-memory after-done actions dropped.
+		 */
+		public void unfinish(GmmsMessage msg) {
+			for (int i = toAck.size() - 1; i >= 0; i--) {
+				if (toAck.get(i) == msg) {
+					toAck.remove(i);
+					toAckIds.remove(i);
+					toAckMarkers.remove(i);
+				}
+			}
+			for (java.util.Iterator<Object[]> it = afterAck.iterator(); it.hasNext();) {
+				if (it.next()[0] == msg) {
+					it.remove();
+				}
+			}
+		}
+
+		/** The id of the entry as read (before processing changed the message's id) */
+		public String readId(GmmsMessage msg) {
+			return readIds.get(msg);
+		}
+
 		/** An entry an earlier attempt finished (Start.DONE): only acked, with the batch */
 		public void done(GmmsMessage msg) {
 			String id = readIds.get(msg);
@@ -697,9 +723,9 @@ public final class StreamAttempt {
 			toAck.clear();
 			toAckIds.clear();
 			toAckMarkers.clear();
-			for (Runnable action : afterAck) {
+			for (Object[] action : afterAck) {
 				try {
-					action.run();
+					((Runnable) action[1]).run();
 				} catch (Exception e) {
 					log.warn("Attempt after-done action failed after the batch ack. stream={}", streamKey, e);
 				}

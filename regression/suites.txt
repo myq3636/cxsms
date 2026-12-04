@@ -34,6 +34,8 @@ DrLookupIT it.DrLookupIT it
 DrBatchLookupIT it.DrBatchLookupIT it
 BacklogDoorbellIT it.BacklogDoorbellIT it
 StreamWriteBatchIT it.StreamWriteBatchIT it
+RoutedBatchIT it.RoutedBatchIT it
+RoutedBatch3IT it.RoutedBatchIT it -Drb.masters=3
 RedisSwitchIT it.RedisSwitchIT it
 DoorbellBatchIT it.DoorbellBatchIT it
 ClientBatch2IT it.ClientBatch2IT it

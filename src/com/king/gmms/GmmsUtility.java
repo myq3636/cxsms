@@ -1188,7 +1188,7 @@ public class GmmsUtility {
 			"ServerStreamTaskMaxBatches", "ServerStreamTaskMaxMs",
 			"SmppPduLogEnable", "SmppServerSessionKeeperShared", "SmppServerSendQueueMax",
 			"SmppServerSendQueueHighWater", "ServerDrAckOnResp", "SmppServerDrLivenessCheck",
-			"CoreInboundDrBatchLookup", "CoreInboundDrBatchProduce", "SmppServerSessionRegistryLuaCheck", "SmppServerSessionRegistryBatchMemo",
+			"CoreInboundDrBatchLookup", "CoreInboundDrBatchProduce", "CoreRoutedBatchProduce", "CoreOutboxBatchClaim", "SmppServerSessionRegistryLuaCheck", "SmppServerSessionRegistryBatchMemo",
 			"StreamWriteBatchDefault", "StreamWriteBatchMaxWaitMs", "StreamWriteBatchMax", "StreamWriteBatchInFlight",
 			"ConfigFileStableCheckMs", "ReloadCustomerMaxRemovePercent",
 			"ClientOutboundWindowFullRetryMs", "MessageIdAheadWarnSeconds", "ModuleStopMaxWaitSeconds", "ModuleIndexRetainHours", "ModuleDrainMaxSeconds", "ModuleDrainDrWaitSeconds", "ModuleDrainSessionIntervalMs",
@@ -1368,6 +1368,8 @@ public class GmmsUtility {
 				|| "SmppServerDrLivenessCheck".equals(key)
 				|| "CoreInboundDrBatchLookup".equals(key)
 				|| "CoreInboundDrBatchProduce".equals(key)
+				|| "CoreRoutedBatchProduce".equals(key)
+				|| "CoreOutboxBatchClaim".equals(key)
 				|| "SmppServerSessionRegistryLuaCheck".equals(key)
 				|| "SmppServerSessionRegistryBatchMemo".equals(key)
 				|| "SmppServerInboundSharedPoolEnable".equals(key)

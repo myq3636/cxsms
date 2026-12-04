@@ -3,6 +3,7 @@ package com.king.gmms.messagequeue;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
@@ -185,15 +186,45 @@ public class MTStreamConsumer {
                         break; // the batch claim failed: the entries stay pending for the auto-claim
                     }
                     List<GmmsMessage> later = new java.util.ArrayList<GmmsMessage>();
-                    for (GmmsMessage msg : messages) {
-                        if (batch != null && !batch.covers(msg)) {
-                            later.add(msg);  // its marker came again in the batch: on its own, after the ack
-                            continue;
-                        }
-                        // older than the idle time: auto-claim may have taken this entry too
-                        processMessage(streamKey, msg, System.currentTimeMillis() - readAt >= claimIdleMs, batch);
+                    // the routed MTs of the batch written together before its ack (docs/减少每条消息Redis命令数设计.md 3.2)
+                    boolean routedBatch = batch != null && StreamQueueManager.routedBatchProduceEnabled();
+                    Set<String> acked = new java.util.HashSet<String>();
+                    if (routedBatch) {
+                        StreamQueueManager.beginRoutedBatch();
                     }
-                    ackBatch(streamKey, batch);
+                    try {
+                        for (GmmsMessage msg : messages) {
+                            if (batch != null && !batch.covers(msg)) {
+                                later.add(msg);  // its marker came again in the batch: on its own, after the ack
+                                continue;
+                            }
+                            if (routedBatch) {
+                                StreamQueueManager.beginRoutedEntry(batch.readId(msg));
+                            }
+                            // older than the idle time: auto-claim may have taken this entry too
+                            boolean finished = processMessage(streamKey, msg, System.currentTimeMillis() - readAt >= claimIdleMs, batch);
+                            if (routedBatch) {
+                                if (finished) {
+                                    StreamQueueManager.commitRoutedEntry();
+                                } else {
+                                    StreamQueueManager.discardRoutedEntry();
+                                }
+                            }
+                        }
+                        if (routedBatch) {
+                            Set<String> failed = queueManager.flushRoutedBatch();
+                            for (GmmsMessage msg : messages) {
+                                if (!failed.isEmpty() && failed.contains(batch.readId(msg))) {
+                                    batch.unfinish(msg);   // its MT not written: left pending, the redelivery writes it
+                                }
+                            }
+                        }
+                        acked = ackBatch(streamKey, batch);
+                    } finally {
+                        if (routedBatch) {
+                            StreamQueueManager.endRoutedBatch(acked);   // the marker copies of the acked entries
+                        }
+                    }
                     for (GmmsMessage msg : later) {
                         processMessage(streamKey, msg, System.currentTimeMillis() - readAt >= claimIdleMs, null);
                     }
@@ -252,16 +283,19 @@ public class MTStreamConsumer {
         }
     }
 
-    /** XACK+XDEL+DEL marker of the batch's finished entries in one Lua; a failure leaves them pending */
-    private void ackBatch(final String streamKey, StreamAttempt.Batch batch) {
+    /** XACK+XDEL+DEL marker of the batch's finished entries in one Lua; a failure leaves them pending. The ids acked. */
+    private Set<String> ackBatch(final String streamKey, StreamAttempt.Batch batch) {
+        final Set<String> ids = new java.util.HashSet<String>();
         if (batch == null) {
-            return;
+            return ids;
         }
         try {
             batch.ackAll(new StreamAttempt.AckListener() {
                 public void acked(GmmsMessage msg, String redisId, boolean acked) {
                     queueManager.traceAck(streamKey, groupName, redisId, msg, true, acked);
-                    if (!acked) {
+                    if (acked) {
+                        ids.add(redisId);
+                    } else {
                         logger.warn(msg, "MT stream ack failed after process success. streamKey={}, sourceRedisId={}",
                                 streamKey, redisId);
                     }
@@ -271,10 +305,13 @@ public class MTStreamConsumer {
             logger.error("MT batch ack failed, the entries stay pending (redelivered, their side effects are flagged). streamKey={}",
                     streamKey, e);
         }
+        return ids;
     }
 
-    private void processMessage(String streamKey, GmmsMessage msg, boolean mayBeClaimed, StreamAttempt.Batch batch) {
+    /** true: processed and left to the batch ack (Batch.finished) */
+    private boolean processMessage(String streamKey, GmmsMessage msg, boolean mayBeClaimed, StreamAttempt.Batch batch) {
         long start = System.nanoTime();
+        boolean finishedInBatch = false;
         String sourceRedisId = msg == null ? null : msg.getRedisStreamID();
         try {
             MetricsCollector.getInstance().incrementCounter(MetricsNames.business(
@@ -286,13 +323,13 @@ public class MTStreamConsumer {
                     == StreamAttempt.Start.BUSY) {
                 logger.info(msg, "MT is being processed by another consumer, left pending. streamKey={}, redisId={}",
                         streamKey, sourceRedisId);
-                return;
+                return false;
             }
             if (mayBeClaimed && StreamAttempt.entryGoneAfterBegin(streamKey, sourceRedisId,
                     com.king.redis.RedisClient.getInstance().submitMq(streamKey))) {
                 logger.info(msg, "MT already acked by another consumer, this copy dropped. streamKey={}, redisId={}",
                         streamKey, sourceRedisId);
-                return;
+                return false;
             }
             boolean processed = false;
             try {
@@ -304,6 +341,7 @@ public class MTStreamConsumer {
             }
             if (processed && attempt && batch != null) {
                 batch.finished(msg);   // acked with the batch; flags written now or kept in memory (Batch.finished)
+                finishedInBatch = true;
             } else if (processed) {
                 // with an attempt the ack also removes its marker
                 boolean acked = attempt ? StreamAttempt.finish(streamKey, groupName, sourceRedisId)
@@ -337,5 +375,6 @@ public class MTStreamConsumer {
             MetricsCollector.getInstance().recordTime(MetricsNames.consumer(MetricsNames.CONSUMER_MT),
                     System.nanoTime() - start);
         }
+        return finishedInBatch;
     }
 }

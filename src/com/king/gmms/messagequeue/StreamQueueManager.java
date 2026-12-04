@@ -463,13 +463,18 @@ public class StreamQueueManager {
 		}
 	}
 
-	// KEYS: 1 stream, 2 doorbell, 3 marker|'', 4 outbox|'', 5 outboxZset|'', 6 outboxMeta|''
+	// KEYS: 1 stream, 2 doorbell, 3 marker|'', 4 outbox|'', 5 outboxZset|'', 6 outboxMeta|'', 7 (optional) a copy of the
+	// marker on this master, only read: a routed MT written with its batch (produceRoutedBatch) recorded its part there
 	// ARGV: 1 maxLen, 2 '~'|'', 3 nowMs, 4 partField, 5 body, 6 outboxTtl, 7 outboxFirstCheck,
 	//       8 flag count n (pairs), 9.. n field,value pairs
 	private static final String PRODUCE_ONCE_LUA =
 			"local m = KEYS[3] "
 			+ "if m ~= '' then "
 			+ "  local done = redis.call('HGET', m, ARGV[4]) "
+			+ "  if done then return {'DUP', done} end "
+			+ "end "
+			+ "if KEYS[7] and KEYS[7] ~= '' then "
+			+ "  local done = redis.call('HGET', KEYS[7], ARGV[4]) "
 			+ "  if done then return {'DUP', done} end "
 			+ "end "
 			+ "local args = {KEYS[1], 'MAXLEN'} "
@@ -766,6 +771,241 @@ public class StreamQueueManager {
 
 	private static final String DELETE_KEYS_LUA = "for i = 1, #KEYS do redis.call('DEL', KEYS[i]) end return #KEYS";
 
+	// ---------------------------------------------------------------- the routed MTs of a batch of MTs
+	// (docs/减少每条消息Redis命令数设计.md 3.2): written with one Lua per submit master before the batch ack
+
+	private static final class DeferredRouted {
+		final String key, field, body, marker;
+		final boolean copy;
+		final List<String> flags;
+		final CoreOutboundOutboxManager.OutboxWrite outbox;
+		final GmmsMessage msg;
+		final String entryId;
+
+		DeferredRouted(String key, String field, String body, String marker, boolean copy, List<String> flags,
+				CoreOutboundOutboxManager.OutboxWrite outbox, GmmsMessage msg, String entryId) {
+			this.key = key;
+			this.field = field;
+			this.body = body;
+			this.marker = marker;
+			this.copy = copy;
+			this.flags = flags;
+			this.outbox = outbox;
+			this.msg = msg;
+			this.entryId = entryId;
+		}
+	}
+
+	private static final class RoutedBatch {
+		String entryId;
+		final List<DeferredRouted> entry = new ArrayList<DeferredRouted>();
+		final List<DeferredRouted> committed = new ArrayList<DeferredRouted>();
+		/** source entry id -> the copies of its marker written with its MTs ({master, key}), deleted once it is acked */
+		final Map<String, List<Object[]>> copies = new HashMap<String, List<Object[]>>();
+	}
+
+	private static final ThreadLocal<RoutedBatch> routedBatch = new ThreadLocal<RoutedBatch>();
+	static final String ROUTED_MARKER_COPY_SUFFIX = ":mt";
+
+	// KEYS per MT: stream, doorbell, marker (the entry's own on this master, else its copy here), outbox, outbox zset,
+	// outbox meta ('' without an outbox). ARGV: 1 maxLen, 2 '~'|'', 3 nowMs, 4 copy TTL; per MT: field, body, '1' (copy)
+	// | '0', outbox TTL, outbox first check, flag count n, n field,value pairs. Per MT 'OK', id or 'DUP', id: PRODUCE_ONCE_LUA
+	// for each, the copy of the marker with an expiry
+	private static final String PRODUCE_ROUTED_BATCH_LUA =
+			"local out = {} local a = 5 "
+			+ "for i = 1, #KEYS, 6 do "
+			+ "  local s, d, m, ob, oz, om = KEYS[i], KEYS[i + 1], KEYS[i + 2], KEYS[i + 3], KEYS[i + 4], KEYS[i + 5] "
+			+ "  local f, body, copy, ottl, ofirst, n = ARGV[a], ARGV[a + 1], ARGV[a + 2], ARGV[a + 3], ARGV[a + 4], tonumber(ARGV[a + 5]) "
+			+ "  a = a + 6 "
+			+ "  local done = redis.call('HGET', m, f) "
+			+ "  if done then out[#out + 1] = 'DUP' out[#out + 1] = done "
+			+ "  else "
+			+ "    local id "
+			+ "    if ARGV[2] == '~' then id = redis.call('XADD', s, 'MAXLEN', '~', ARGV[1], '*', 'body', body) "
+			+ "    else id = redis.call('XADD', s, 'MAXLEN', ARGV[1], '*', 'body', body) end "
+			+ "    if redis.call('ZADD', d, 'NX', ARGV[3], s) == 1 then redis.call('SADD', '" + STREAM_INDEX_KEY + "', s) end "
+			+ "    if ob ~= '' then "
+			+ "      redis.call('SETEX', ob, ottl, body) "
+			+ "      redis.call('ZADD', oz, ofirst, ob) "
+			+ "      redis.call('SETEX', om, ottl, s .. '\\n' .. id .. '\\n' .. ARGV[3]) "
+			+ "    end "
+			+ "    redis.call('HSET', m, f, id) "
+			+ "    if n > 0 then redis.call('HSET', m, unpack(ARGV, a, a + 2 * n - 1)) end "
+			+ "    if copy == '1' then redis.call('EXPIRE', m, tonumber(ARGV[4])) end "
+			+ "    out[#out + 1] = 'OK' out[#out + 1] = id "
+			+ "  end "
+			+ "  a = a + 2 * n "
+			+ "end "
+			+ "return out";
+
+	/** CoreRoutedBatchProduce (default true): the MTs a batch of MTs routes to stream:mt:routed written together */
+	public static boolean routedBatchProduceEnabled() {
+		return !"false".equalsIgnoreCase(GmmsUtility.getInstance().getCommonProperty("CoreRoutedBatchProduce", "true").trim());
+	}
+
+	/** The MT consumer starts a batch on this thread; its entries are begun, committed or discarded one by one. */
+	public static void beginRoutedBatch() {
+		routedBatch.set(new RoutedBatch());
+	}
+
+	public static void beginRoutedEntry(String sourceRedisId) {
+		RoutedBatch b = routedBatch.get();
+		if (b != null) {
+			b.entry.clear();
+			b.entryId = sourceRedisId;
+		}
+	}
+
+	/** The entry is processed: its MTs are written with the batch. */
+	public static void commitRoutedEntry() {
+		RoutedBatch b = routedBatch.get();
+		if (b != null) {
+			b.committed.addAll(b.entry);
+			b.entry.clear();
+			b.entryId = null;
+		}
+	}
+
+	/** The entry is not processed (left pending for a redelivery): its MTs are not written. */
+	public static void discardRoutedEntry() {
+		RoutedBatch b = routedBatch.get();
+		if (b != null) {
+			b.entry.clear();
+			b.entryId = null;
+		}
+	}
+
+	/**
+	 * Inside an entry of a batch (beginRoutedEntry): the routed MT part is written with the batch, before its ack
+	 * ({@link #flushRoutedBatch}); true. The part field and the outbox in the same Lua as the XADD, as produceOnce:
+	 * on the entry's marker when the stream is on its master, else on a copy of the marker there (read by produceOnce
+	 * on a redelivery, deleted after the ack), so no second round trip records the part.
+	 */
+	private boolean deferRouted(String key, GmmsMessage msg, String partField) {
+		RoutedBatch b = routedBatch.get();
+		String marker = StreamAttempt.currentMarker();
+		if (b == null || b.entryId == null || marker == null) {
+			return false;
+		}
+		com.king.redis.RedisConnection target = redisClient.mq(key, true);
+		boolean copy = target != StreamAttempt.currentRedis();
+		List<String> flags = copy ? new ArrayList<String>() : StreamAttempt.pendingFlags();
+		CoreOutboundOutboxManager.OutboxWrite outbox = CoreOutboundOutboxManager.getInstance().outboxWrite(msg, key);
+		String body = SerializableHandler.convertGmmsMessage2RedisMessage(msg);
+		b.entry.add(new DeferredRouted(key, partField, body, copy ? marker + ROUTED_MARKER_COPY_SUFFIX : marker, copy, flags,
+				outbox, msg, b.entryId));
+		// written by the batch Lua; recorded now so the same part is not deferred twice in this attempt
+		StreamAttempt.produced(partField, "batch", flags);
+		return true;
+	}
+
+	/**
+	 * Writes the batch's routed MTs, one Lua per submit master (one retry: the Lua is idempotent). Returns the source
+	 * entry ids with a part not written: the consumer leaves them pending (not acked), their redelivery writes it.
+	 */
+	public Set<String> flushRoutedBatch() {
+		Set<String> failed = new java.util.HashSet<String>();
+		RoutedBatch b = routedBatch.get();
+		if (b == null || b.committed.isEmpty()) {
+			return failed;
+		}
+		Map<com.king.redis.RedisConnection, List<DeferredRouted>> byMaster = new java.util.LinkedHashMap<com.king.redis.RedisConnection, List<DeferredRouted>>();
+		for (DeferredRouted d : b.committed) {
+			byMaster.computeIfAbsent(redisClient.mq(d.key, true), k -> new ArrayList<DeferredRouted>()).add(d);
+		}
+		b.committed.clear();
+		for (Map.Entry<com.king.redis.RedisConnection, List<DeferredRouted>> e : byMaster.entrySet()) {
+			List<DeferredRouted> l = e.getValue();
+			List<?> r = null;
+			for (int tries = 0; r == null && tries < 2; tries++) {
+				try {
+					r = produceRoutedBatch(e.getKey(), l);
+				} catch (Exception ex) {
+					logger.error("Produce of " + l.size() + " routed MTs of a batch failed" + (tries == 0 ? ", tried again" : ""), ex);
+				}
+			}
+			for (int i = 0; i < l.size(); i++) {
+				DeferredRouted d = l.get(i);
+				if (r != null && 2 * i + 1 < r.size()) {
+					String id = String.valueOf(r.get(2 * i + 1));
+					d.msg.setRedisStreamID(id);
+					if (d.copy) {
+						b.copies.computeIfAbsent(d.entryId, k -> new ArrayList<Object[]>()).add(new Object[] { e.getKey(), d.marker });
+					}
+					if ("DUP".equals(String.valueOf(r.get(2 * i)))) {
+						logger.info(d.msg, "{} already produced to {} as {}, not produced again", d.field, d.key, id);
+					} else {
+						incrementStreamCounter(MetricsNames.FLOW_OUT, d.key, d.msg, MetricsNames.ACTION_WRITE_OK);
+						logStreamTrace("STREAM-PUT", d.key, null, null, id, d.msg, true, "zset=" + getDoorbellZSet(d.key)
+								+ " outbox=" + (d.outbox == null ? "-" : d.outbox.key) + " batch=" + l.size() + " result=ok");
+					}
+				} else {
+					failed.add(d.entryId);
+					logStreamTrace("STREAM-PUT", d.key, null, null, null, d.msg, true, "result=fail reason=batch_produce");
+					incrementStreamCounter(MetricsNames.FLOW_OUT, d.key, d.msg, MetricsNames.ACTION_WRITE_FAIL);
+					logger.warn(d.msg, "Routed MT of a batch not written, its entry left pending for a redelivery. stream={}", d.key);
+				}
+			}
+		}
+		return failed;
+	}
+
+	private List<?> produceRoutedBatch(com.king.redis.RedisConnection redis, List<DeferredRouted> l) {
+		List<String> keys = new ArrayList<String>(l.size() * 6);
+		List<String> args = new ArrayList<String>(4 + l.size() * 6);
+		args.add(String.valueOf(getStreamMaxLen()));
+		args.add(isApproximateTrimming() ? "~" : "");
+		args.add(String.valueOf(System.currentTimeMillis()));
+		args.add(String.valueOf(StreamAttempt.markerTtlSeconds()));
+		for (DeferredRouted d : l) {
+			keys.add(d.key);
+			keys.add(getDoorbellZSet(d.key));
+			keys.add(d.marker);
+			keys.add(d.outbox == null ? "" : d.outbox.key);
+			keys.add(d.outbox == null ? "" : d.outbox.zset);
+			keys.add(d.outbox == null ? "" : d.outbox.metaKey);
+			args.add(d.field);
+			args.add(d.body);
+			args.add(d.copy ? "1" : "0");
+			args.add(String.valueOf(d.outbox == null ? 0 : d.outbox.ttlSeconds));
+			args.add(String.valueOf(d.outbox == null ? 0 : d.outbox.firstCheckAt));
+			args.add(String.valueOf(d.flags.size() / 2));
+			args.addAll(d.flags);
+		}
+		long opStart = System.nanoTime();
+		List<?> r = (List<?>) redis.evalScript(PRODUCE_ROUTED_BATCH_LUA, keys, args);
+		recordRedisOp("lua", opStart);
+		return r;
+	}
+
+	/**
+	 * After the batch ack: the marker copies of the acked entries deleted, one Lua per master; those of the others stay
+	 * for their redelivery (CoreMtMarkerTtlSeconds). Ends the batch on this thread.
+	 */
+	public static void endRoutedBatch(Set<String> ackedIds) {
+		RoutedBatch b = routedBatch.get();
+		routedBatch.remove();
+		if (b == null || b.copies.isEmpty() || ackedIds == null || ackedIds.isEmpty()) {
+			return;
+		}
+		Map<com.king.redis.RedisConnection, List<String>> byMaster = new java.util.LinkedHashMap<com.king.redis.RedisConnection, List<String>>();
+		for (Map.Entry<String, List<Object[]>> e : b.copies.entrySet()) {
+			if (!ackedIds.contains(e.getKey())) {
+				continue;
+			}
+			for (Object[] c : e.getValue()) {
+				byMaster.computeIfAbsent((com.king.redis.RedisConnection) c[0], k -> new ArrayList<String>()).add((String) c[1]);
+			}
+		}
+		for (Map.Entry<com.king.redis.RedisConnection, List<String>> e : byMaster.entrySet()) {
+			try {
+				e.getKey().evalScript(DELETE_KEYS_LUA, e.getValue(), java.util.Collections.<String>emptyList());
+			} catch (Exception ex) {
+				logger.warn("Delete of {} MT marker copies failed: {}", e.getValue().size(), ex.getMessage());
+			}
+		}
+	}
+
 	/**
 	 * Produce to a stream: XADD + doorbell, plus the outbox entry (routed SMPP) and, inside a
 	 * {@link StreamAttempt} whose marker is on the same Redis, partField and the pending
@@ -786,15 +1026,22 @@ public class StreamQueueManager {
 				incrementStreamCounter(MetricsNames.FLOW_OUT, key, msg, MetricsNames.ACTION_WRITE_FAIL);
 				return false;
 			}
+			if (isSubmitMq && key.startsWith(STR_MT_ROUTED_PREFIX) && deferRouted(key, msg, partField)) {
+				return true;   // written with the batch, before its ack (flushRoutedBatch)
+			}
 			com.king.redis.RedisConnection target = redisClient.mq(key, isSubmitMq);
 			String marker = StreamAttempt.currentMarkerOn(target);
 			CoreOutboundOutboxManager.OutboxWrite outbox = CoreOutboundOutboxManager.getInstance().outboxWrite(msg, key);
 			List<String> flags = marker == null ? new ArrayList<String>() : StreamAttempt.pendingFlags();
 			String body = SerializableHandler.convertGmmsMessage2RedisMessage(msg);
 			long now = System.currentTimeMillis();
-			List<String> keys = Arrays.asList(key, getDoorbellZSet(key), marker == null ? "" : marker,
+			List<String> keys = new ArrayList<String>(Arrays.asList(key, getDoorbellZSet(key), marker == null ? "" : marker,
 					outbox == null ? "" : outbox.key, outbox == null ? "" : outbox.zset,
-					outbox == null ? "" : outbox.metaKey);
+					outbox == null ? "" : outbox.metaKey));
+			if (marker == null && isSubmitMq && key.startsWith(STR_MT_ROUTED_PREFIX) && StreamAttempt.currentMarker() != null) {
+				// an earlier attempt may have written this part with its batch, recorded on a copy of the marker here
+				keys.add(StreamAttempt.currentMarker() + ROUTED_MARKER_COPY_SUFFIX);
+			}
 			List<String> args = new ArrayList<String>();
 			args.add(String.valueOf(getStreamMaxLen()));
 			args.add(isApproximateTrimming() ? "~" : "");

@@ -2,6 +2,7 @@ package com.king.gmms.messagequeue;
 
 import java.util.Arrays;
 import java.util.List;
+import java.util.Map;
 import java.util.concurrent.Executors;
 import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.ThreadFactory;
@@ -162,6 +163,71 @@ public class CoreOutboundOutboxManager {
             }
         }
         return claim;
+    }
+
+    // KEYS per result: outbox, zset, meta, done. ARGV: 1 done TTL, then the result id of each. CLAIM_LUA for each, in order
+    private static final String CLAIM_BATCH_LUA =
+            "local out = {} "
+            + "for i = 1, #KEYS, 4 do "
+            + "  local rid = ARGV[1 + (i + 3) / 4] "
+            + "  if redis.call('DEL', KEYS[i], KEYS[i + 2]) > 0 then "
+            + "    redis.call('ZREM', KEYS[i + 1], KEYS[i]) "
+            + "    redis.call('SETEX', KEYS[i + 3], ARGV[1], rid) "
+            + "    out[#out + 1] = 'FIRST' "
+            + "  else "
+            + "    local d = redis.call('GET', KEYS[i + 3]) "
+            + "    if d then "
+            + "      if d == rid then out[#out + 1] = 'FIRST' else out[#out + 1] = 'STALE' end "
+            + "    else out[#out + 1] = 'UNTRACKED' end "
+            + "  end "
+            + "end "
+            + "return out";
+
+    /** CoreOutboxBatchClaim (default true): the submit results of a batch claimed with one Lua per submit master */
+    public static boolean batchClaimEnabled() {
+        return !"false".equalsIgnoreCase(GmmsUtility.getInstance().getCommonProperty("CoreOutboxBatchClaim", "true").trim());
+    }
+
+    /**
+     * {@link #claimResult} for the submit results of a batch, one Lua per submit master (docs/减少每条消息Redis命令数设计.md
+     * 3.2), before they are processed, as claimResult is. The claim of a result id is idempotent, so a result claimed here
+     * and found BUSY or DONE by its attempt changes nothing. Only FIRST and STALE are returned: an UNTRACKED one is claimed
+     * again on its own (claimResult also tries the other masters). Redis errors are thrown.
+     */
+    public Map<GmmsMessage, Claim> claimResults(List<GmmsMessage> results) {
+        Map<GmmsMessage, Claim> out = new java.util.IdentityHashMap<GmmsMessage, Claim>();
+        if (!enabled() || results == null || results.isEmpty()) {
+            return out;
+        }
+        Map<RedisConnection, List<Object[]>> byMaster = new java.util.LinkedHashMap<RedisConnection, List<Object[]>>();
+        for (GmmsMessage msg : results) {
+            String key = outboxKey(msg);
+            if (key != null) {
+                byMaster.computeIfAbsent(redisFor(msg), k -> new java.util.ArrayList<Object[]>()).add(new Object[] { msg, key });
+            }
+        }
+        for (Map.Entry<RedisConnection, List<Object[]>> e : byMaster.entrySet()) {
+            List<String> keys = new java.util.ArrayList<String>();
+            List<String> args = new java.util.ArrayList<String>();
+            args.add(String.valueOf(doneTtlSeconds()));
+            for (Object[] r : e.getValue()) {
+                GmmsMessage msg = (GmmsMessage) r[0];
+                String key = (String) r[1];
+                keys.add(key);
+                keys.add(OUTBOX_TIMEOUT_ZSET);
+                keys.add(metaKey(key));
+                keys.add(key + OUTBOX_DONE_SUFFIX);
+                args.add(msg.getRedisStreamID() == null ? "-" : msg.getRedisStreamID());
+            }
+            List<?> r = (List<?>) e.getKey().evalScript(CLAIM_BATCH_LUA, keys, args);
+            for (int i = 0; i < e.getValue().size() && i < r.size(); i++) {
+                Claim c = Claim.valueOf(String.valueOf(r.get(i)));
+                if (c != Claim.UNTRACKED) {
+                    out.put((GmmsMessage) e.getValue().get(i)[0], c);
+                }
+            }
+        }
+        return out;
     }
 
     /** The submit MQ master of the MT's outbound stream */

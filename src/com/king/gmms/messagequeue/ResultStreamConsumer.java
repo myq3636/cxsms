@@ -164,10 +164,11 @@ public class ResultStreamConsumer {
                     if (batch == null && StreamAttempt.drResultEnabled() && StreamAttempt.batchEnabled()) {
                         break; // the batch claim failed: the entries stay pending for the auto-claim
                     }
+                    Map<GmmsMessage, CoreOutboundOutboxManager.Claim> preclaimed = preclaim(messages, batch);
                     for (GmmsMessage msg : messages) {
                         // older than the idle time: auto-claim may have taken this entry too
                         processResult(streamKey, msg, System.currentTimeMillis() - readAt >= claimIdleMs,
-                                batch != null && batch.covers(msg) ? batch : null);
+                                batch != null && batch.covers(msg) ? batch : null, preclaimed);
                     }
                     ackBatch(streamKey, batch);
                     if (budget.spent()) {
@@ -209,6 +210,32 @@ public class ResultStreamConsumer {
         processResult(streamKey, msg, mayBeClaimed, null);
     }
 
+    /**
+     * The outbox claims of the batch's submit results, one Lua per submit master (CoreOutboxBatchClaim,
+     * docs/减少每条消息Redis命令数设计.md 3.2); empty without a batch or on a Redis error: each is claimed on its own.
+     */
+    private Map<GmmsMessage, CoreOutboundOutboxManager.Claim> preclaim(List<GmmsMessage> messages, StreamAttempt.Batch batch) {
+        if (batch == null || !CoreOutboundOutboxManager.batchClaimEnabled()) {
+            return java.util.Collections.emptyMap();
+        }
+        List<GmmsMessage> results = new java.util.ArrayList<GmmsMessage>();
+        for (GmmsMessage msg : messages) {
+            String type = msg.getRedisStreamMessageType() != null ? msg.getRedisStreamMessageType() : msg.getMessageType();
+            if (batch.covers(msg) && GmmsMessage.MSG_TYPE_SUBMIT_RESP.equalsIgnoreCase(type)) {
+                results.add(msg);
+            }
+        }
+        if (results.size() < 2) {
+            return java.util.Collections.emptyMap();   // one: claimed on its own as before
+        }
+        try {
+            return CoreOutboundOutboxManager.getInstance().claimResults(results);
+        } catch (Exception e) {
+            logger.warn("Outbox claim of {} results of a batch failed, claimed one by one: {}", results.size(), e.getMessage());
+            return java.util.Collections.emptyMap();
+        }
+    }
+
     /** The attempts of a batch claimed in one Lua (CoreStreamAttemptBatch), null when claimed one by one or on a Redis error */
     private StreamAttempt.Batch claimBatch(String streamKey, List<GmmsMessage> messages) {
         if (!StreamAttempt.drResultEnabled() || !StreamAttempt.batchEnabled()) {
@@ -247,6 +274,11 @@ public class ResultStreamConsumer {
     }
 
     private void processResult(String streamKey, GmmsMessage msg, boolean mayBeClaimed, StreamAttempt.Batch batch) {
+        processResult(streamKey, msg, mayBeClaimed, batch, null);
+    }
+
+    private void processResult(String streamKey, GmmsMessage msg, boolean mayBeClaimed, StreamAttempt.Batch batch,
+            Map<GmmsMessage, CoreOutboundOutboxManager.Claim> preclaimed) {
         long start = System.nanoTime();
         String sourceRedisId = msg == null ? null : msg.getRedisStreamID();
         boolean attempt = false;
@@ -282,8 +314,10 @@ public class ResultStreamConsumer {
             }
             String resultType = msg.getRedisStreamMessageType() != null
                     ? msg.getRedisStreamMessageType() : msg.getMessageType();
-            CoreOutboundOutboxManager.Claim claim = GmmsMessage.MSG_TYPE_SUBMIT_RESP.equalsIgnoreCase(resultType)
-                    ? CoreOutboundOutboxManager.getInstance().claimResult(msg) : null;
+            CoreOutboundOutboxManager.Claim claim = preclaimed == null ? null : preclaimed.get(msg);
+            if (claim == null && GmmsMessage.MSG_TYPE_SUBMIT_RESP.equalsIgnoreCase(resultType)) {
+                claim = CoreOutboundOutboxManager.getInstance().claimResult(msg);
+            }
             if (logger.isInfoEnabled()) {
                 logger.info(msg, "[RESULT] type={} status={} ossid={} rssid={} split={} outMsgId={}{}", resultType,
                         msg.getStatusCode(), msg.getOSsID(), msg.getRSsID(), msg.getSplitStatus(), msg.getOutMsgID(),
