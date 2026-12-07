@@ -190,3 +190,11 @@ GmmsConfig 每次启动和 reload 后写到 state Redis 的 `config:effective:{�
   - GE-08：内容模板一次加载 `contentTemplate.cfg`、`portalContentTemplate.cfg`、`templateId.cfg` 三个文件，回归环境只有第一个，加载报错、Redis 没写。测试里临时建两个空文件（服务器上三个文件都有）。
 - **GE-09b 测出的代码缺口，已修复**：`A2PCustomerManager.loadVendorTemplateReplacement` 在文件读不了时只打 WARN 就返回，没有记失败，Redis 里仍是上一次的 `ok`；现在返回前调 `ConfigFilePublisher.publishFailure("vendorTemplate")`，记 `vendorTemplate.result=failed`，在用的规则和版本不变（GE-09a）。
 - **`senderReplacement.cfg` 读不了（2026-12-08 修复，GE-10、SR-12w）**：原来文件不存在或读不了时，`comparePhonePrefixConfBlocks` 拿到 null 抛 NullPointerException，被 `loadPhonePrefix` 吞掉直接返回 1：在用规则是保留的，但没有日志、Redis 仍记 `ok`，而且文件的修改时间已记下，文件放回后修改时间相同时不会重新读。现在打 WARN（`... not loaded, the sender replacement rules in use are kept`），记 `phonePrefix.result=failed`，修改时间清掉，下次 reload 一定重新读。
+
+### 全量回归（2026-12-08，A 上回归环境，`98ccc60`）
+
+| 套件 | 通过 | 失败 | 已知缺陷 | 已知缺陷里通过的 |
+|---|---|---|---|---|
+| 103 个全部 OK | 2810 | 0 | 25（`known-defects.txt`） | 1（P-02 enquire_link before bind -> ESME_RINVBNDSTS） |
+
+比 2026-12-01 全量（2656 项）多出的 154 项是 12-03～12-08 新加的用例；其他套件结果和以前相同。
