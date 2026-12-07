@@ -60,9 +60,10 @@ public class MultiMasterIT extends ItSupport {
 	public static void main(String[] a) throws Exception {
 		home = System.getProperty("a2p_home");
 		Path gc = Paths.get(home + "Gmms/GmmsConfig.properties");
-		String masters = M == 3
-				? "\nRedis_submit_masters=127.0.0.1:16379,127.0.0.1:16382,127.0.0.1:16383\nRedis_submit_slaves=127.0.0.1:16379,127.0.0.1:16382,127.0.0.1:16383\n"
-						+ "Redis_report_masters=127.0.0.1:16379,127.0.0.1:16382,127.0.0.1:16383\nRedis_report_slaves=127.0.0.1:16379,127.0.0.1:16382,127.0.0.1:16383\n"
+		String list = M == 4 ? "127.0.0.1:16379,127.0.0.1:16382,127.0.0.1:16383,127.0.0.1:16384" : "127.0.0.1:16379,127.0.0.1:16382,127.0.0.1:16383";
+		String masters = M >= 3
+				? "\nRedis_submit_masters=" + list + "\nRedis_submit_slaves=" + list + "\n"
+						+ "Redis_report_masters=" + list + "\nRedis_report_slaves=" + list + "\n"
 						+ "TotalShards=120\nMyShards=0-119\nStreamShardsDefault=12\n"
 				: "\nRedis_submit_masters=127.0.0.1:16379,127.0.0.1:16382\nRedis_submit_slaves=127.0.0.1:16379,127.0.0.1:16382\n"
 						+ "Redis_report_masters=127.0.0.1:16379,127.0.0.1:16383\nRedis_report_slaves=127.0.0.1:16379,127.0.0.1:16383\n";
@@ -75,31 +76,35 @@ public class MultiMasterIT extends ItSupport {
 				+ "OutgoingConnection: (ConnName=VENDOR81_c1,userName=u81,password=p,URL=127.0.0.1,Port=" + VPORT + ",SessionNumber=1,BindMode=TRX,Version=V34,IsInit=true)\n").getBytes("UTF-8"));
 		Files.write(Paths.get(home + "conf/routing/CUST8891_routingInfo.cfg"), "CCBSSID: 8891\nA2PMainRouting: (Priority=30,PhonePrefix=86,Relay=VENDOR81)\n".getBytes("UTF-8"));
 		Jedis s2 = new Jedis("127.0.0.1", 16382), r2 = new Jedis("127.0.0.1", 16383);
+		Jedis m4 = M == 4 ? new Jedis("127.0.0.1", 16384) : null;
 		s2.flushAll();
 		r2.flushAll();
+		if (m4 != null) m4.flushAll();
 		Jedis[] submitM = null, reportM = null;
 		FakeSmsc smsc = new FakeSmsc(VPORT);
 		FakeSmsc.Account v = smsc.account("u81");
 		try {
 			boot();
 			RedisClient rc = RedisClient.getInstance();
-			submitM = M == 3 ? new Jedis[] { jedis, s2, r2 } : new Jedis[] { jedis, s2 };
-			reportM = M == 3 ? new Jedis[] { jedis, s2, r2 } : new Jedis[] { jedis, r2 };
+			submitM = M == 4 ? new Jedis[] { jedis, s2, r2, m4 } : M == 3 ? new Jedis[] { jedis, s2, r2 } : new Jedis[] { jedis, s2 };
+			reportM = M == 4 ? new Jedis[] { jedis, s2, r2, m4 } : M == 3 ? new Jedis[] { jedis, s2, r2 } : new Jedis[] { jedis, r2 };
 			check(rc.submitMqCount() == M && rc.reportMqCount() == M, "MM-00a " + M + " submit and " + M + " report MQ masters: " + rc.submitMqCount() + "/" + rc.reportMqCount());
-			if (M == 3) {
-				// the 12 shards of the customer: 4 on each master; its result and DR streams of a shard on one master
+			if (M >= 3) {
+				// the 12 shards of the customer: 12 / M on each master; its result and DR streams of a shard on one master
 				Set<Integer> shards = new TreeSet<>();
 				for (int i = 0; i < 3000 && shards.size() < 12; i++) shards.add(com.king.gmms.messagequeue.ShardHash.of(8891, "8891_X_" + i, 120));
-				int[] per = new int[3];
+				int[] per = new int[M];
 				boolean together = true;
 				for (int g : shards) {
-					per[RedisClient.instanceOf("stream:mt:pending:8891:" + g, 3)]++;
-					together &= RedisClient.instanceOf("stream:core:results:8891:" + g, 3) == RedisClient.instanceOf("stream:dr:pending:8891:" + S + ":" + g, 3);
+					per[RedisClient.instanceOf("stream:mt:pending:8891:" + g, M)]++;
+					together &= RedisClient.instanceOf("stream:core:results:8891:" + g, M) == RedisClient.instanceOf("stream:dr:pending:8891:" + S + ":" + g, M);
 				}
-				check(shards.size() == 12 && per[0] == 4 && per[1] == 4 && per[2] == 4 && together,
-						"MM-00b TotalShards 120: the 12 shards " + shards + " of the customer 4 on each of 3 masters " + Arrays.toString(per)
+				boolean even = true;
+				for (int n : per) even &= n == 12 / M;
+				check(shards.size() == 12 && even && together,
+						"MM-00b TotalShards 120: the 12 shards " + shards + " of the customer " + (12 / M) + " on each of " + M + " masters " + Arrays.toString(per)
 								+ "; its result and DR stream of a shard on one master; a hold stream on master 0: "
-								+ (RedisClient.instanceOf("stream:core:hold:81", 3) == 0));
+								+ (RedisClient.instanceOf("stream:core:hold:81", M) == 0));
 			} else check(RedisClient.instanceOf("stream:mt:pending:8891:0", 2) != RedisClient.instanceOf("stream:mt:pending:8891:1", 2)
 					&& RedisClient.instanceOf("stream:dr:pending:8891:" + S + ":1", 2) == RedisClient.instanceOf("stream:core:results:8891:1", 2)
 					&& RedisClient.instanceOf("stream:core:hold:81", 2) == 0 && RedisClient.instanceOf("stream:mt:routed:81:1", 1) == 0,

@@ -26,6 +26,7 @@ AttemptBatchIT it.AttemptBatchIT it
 ThrottleSyncIT it.ThrottleSyncIT it
 MultiMasterIT it.MultiMasterIT it
 MultiMaster3IT it.MultiMasterIT it -Dmm.masters=3
+MultiMaster4IT it.MultiMasterIT it -Dmm.masters=4
 Batch7IT it.Batch7IT it
 ClientBatch1IT it.ClientBatch1IT it
 ClientMarkerBatchIT it.ClientMarkerBatchIT it
@@ -34,6 +35,7 @@ DrLookupIT it.DrLookupIT it
 DrBatchLookupIT it.DrBatchLookupIT it
 BacklogDoorbellIT it.BacklogDoorbellIT it
 StreamWriteBatchIT it.StreamWriteBatchIT it
+NoDrChannelIT it.NoDrChannelIT it
 RoutedBatchIT it.RoutedBatchIT it
 RoutedBatch3IT it.RoutedBatchIT it -Drb.masters=3
 RedisSwitchIT it.RedisSwitchIT it

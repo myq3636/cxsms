@@ -303,5 +303,107 @@ public class RoutedBatchIT extends ItSupport {
 		Thread.sleep(1200);
 		CoreE2EIT.consumerProcess(k4, again(m4));
 		check(routed("8888_RB4") == 1, "RB-10 its redelivery writes it once");
+
+		failedBatch(q);
+		claims(results);
+		switchedOff(q);
+	}
+
+	/** RB-14..16: the batch Lua fails (the routed streams are strings): the entry is not acked, its redelivery writes it once */
+	static void failedBatch(StreamQueueManager q) throws Exception {
+		GmmsMessage m = mt("8888_RB8", 8888, -1, 0);
+		m.setRecipientAddress("8613800000099");
+		CoreE2EIT.produced(q, m);
+		GmmsMessage r = CoreE2EIT.readPending(m);
+		String k = CoreE2EIT.pendingKey(m);
+		// every routed stream of channel 8 a string: the XADD of the batch Lua fails
+		List<String> broken = new ArrayList<String>();
+		for (int port : PORTS) {
+			try (redis.clients.jedis.Jedis j = new redis.clients.jedis.Jedis("127.0.0.1", port)) {
+				for (int sh = 0; sh < 120; sh++) {
+					String rk = "stream:mt:routed:8:" + sh;
+					j.del(rk);
+					j.set(rk, "not a stream");
+					broken.add(port + " " + rk);
+				}
+			}
+		}
+		List<GmmsMessage> one = new ArrayList<GmmsMessage>();
+		one.add(r);
+		StreamAttempt.Batch b = StreamAttempt.Batch.claim(k, "CoreMTGroup", one, RedisClient.getInstance().submitMq(k), false, "rb:3");
+		Set<String> failed;
+		final Set<String> acked = new java.util.HashSet<String>();
+		StreamQueueManager.beginRoutedBatch();
+		try {
+			StreamQueueManager.beginRoutedEntry(b.readId(r));
+			b.begin(r);
+			com.king.gmms.processor.CoreMessageProcessor.getInstance().processSubmitFromStream(r);
+			b.finished(r);
+			StreamQueueManager.commitRoutedEntry();
+			failed = q.flushRoutedBatch();
+			for (GmmsMessage x : one) {
+				if (failed.contains(b.readId(x))) b.unfinish(x);
+			}
+			b.ackAll((msg, id, ok) -> { if (ok) acked.add(id); });
+		} finally {
+			StreamQueueManager.endRoutedBatch(acked);
+		}
+		check(failed.size() == 1 && acked.isEmpty() && pendingOf(m) == 1,
+				"RB-14 the batch Lua fails twice: its entry is reported, not acked (unfinish), left pending: failed " + failed + ", pending " + pendingOf(m));
+		for (String bk : broken) {
+			String[] pk = bk.split(" ");
+			try (redis.clients.jedis.Jedis j = new redis.clients.jedis.Jedis("127.0.0.1", Integer.parseInt(pk[0]))) {
+				j.del(pk[1]);
+			}
+		}
+		Thread.sleep(1200);
+		CoreE2EIT.consumerProcess(k, again(m));
+		check(routed("8888_RB8") == 1 && pendingOf(m) == 0, "RB-15 the streams back: its redelivery writes it once and acks it");
+	}
+
+	/** OB-03..05: the outbox claims of a batch of results (two of RB-11's, their outbox on their own master) */
+	static void claims(List<GmmsMessage> results) throws Exception {
+		com.king.gmms.messagequeue.CoreOutboundOutboxManager ob = com.king.gmms.messagequeue.CoreOutboundOutboxManager.getInstance();
+		GmmsMessage none = mt("8888_RBNO", 8888, 8, 0);
+		none.setMessageType(GmmsMessage.MSG_TYPE_SUBMIT_RESP);
+		none.setRedisStreamID("R-NONE");
+		check(!ob.claimResults(java.util.Arrays.asList(none)).containsKey(none),
+				"RB-16 no outbox entry on its master: not in the batch claims (claimed on its own, the other masters tried)");
+		java.lang.reflect.Method pre = com.king.gmms.messagequeue.ResultStreamConsumer.class.getDeclaredMethod("preclaim", List.class, StreamAttempt.Batch.class);
+		pre.setAccessible(true);
+		String rs = "stream:core:results:8:0";
+		List<GmmsMessage> two = new ArrayList<GmmsMessage>();
+		for (GmmsMessage x : results.subList(0, 2)) {
+			x.setRedisStreamID("9-" + two.size());
+			two.add(x);
+		}
+		StreamAttempt.Batch b2 = StreamAttempt.Batch.claim(rs, "CoreResultGroup", two, RedisClient.getInstance().reportMq(rs), true, "rb:4");
+		Map<?, ?> c2 = (Map<?, ?>) pre.invoke(com.king.gmms.messagequeue.ResultStreamConsumer.getInstance(), two, b2);
+		check(c2.size() == 2, "RB-17 two submit results in a batch: claimed together (" + c2.size() + ", STALE: their outbox was claimed in RB-11..13)");
+		List<GmmsMessage> single = two.subList(0, 1);
+		Map<?, ?> c1 = (Map<?, ?>) pre.invoke(com.king.gmms.messagequeue.ResultStreamConsumer.getInstance(), single, b2);
+		check(c1.isEmpty(), "RB-18 one submit result in the batch: not claimed by batch (its own claim as before)");
+		props.setProperty("CoreOutboxBatchClaim", "false");
+		Map<?, ?> c0 = (Map<?, ?>) pre.invoke(com.king.gmms.messagequeue.ResultStreamConsumer.getInstance(), two, b2);
+		props.remove("CoreOutboxBatchClaim");
+		check(c0.isEmpty(), "RB-19 CoreOutboxBatchClaim=false: no batch claim");
+	}
+
+	/** RB-20/21: the real MT consumer with CoreRoutedBatchProduce on and off */
+	static void switchedOff(StreamQueueManager q) throws Exception {
+		com.king.gmms.messagequeue.MTStreamConsumer.getInstance().start();
+		GmmsMessage on = mt("8888_RBON", 8888, -1, 0);
+		on.setRecipientAddress("8613800000098");
+		CoreE2EIT.produced(q, on);
+		check(waitFor(() -> routed("8888_RBON") == 1, 10000) && logLine("8888_RBON", "batch=") != null,
+				"RB-20 the MT consumer writes the routed MT with its batch (STREAM-PUT batch=)");
+		props.setProperty("CoreRoutedBatchProduce", "false");
+		GmmsMessage off = mt("8888_RBOFF", 8888, -1, 0);
+		off.setRecipientAddress("8613800000097");
+		CoreE2EIT.produced(q, off);
+		check(waitFor(() -> routed("8888_RBOFF") == 1, 10000) && logLine("8888_RBOFF", "flow=core->client") != null
+				&& logLine("8888_RBOFF", "batch=") == null,
+				"RB-21 CoreRoutedBatchProduce=false (hot): written on its own as before (no batch=)");
+		props.remove("CoreRoutedBatchProduce");
 	}
 }

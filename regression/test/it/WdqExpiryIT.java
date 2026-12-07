@@ -96,6 +96,8 @@ public class WdqExpiryIT extends CoreBizSupport {
 			msm.insertMessageToDB(waiting("WC", 62, -1), MessageStoreManager.WDQ);
 			msm.insertMessageToDB(waiting("WD", 61, -(fin + 10)), MessageStoreManager.WDQ);
 			check(count("1=1") == 4, "WQ-01 4 MTs waiting: " + count("1=1"));
+			long markTtl = jedis.ttl(com.king.gmms.messagequeue.DrLookup.wdqMarkKey("OUT-WA"));
+			check(markTtl > 47 * 3600, "WQ-15 a row written to WDQ writes its WDQ mark, kept DRClearTime (48 h) past the expiry: ttl " + markTtl + " s");
 
 			ArrayList<GmmsMessage> l = msm.getExpiredMessage(MessageStoreManager.WDQ);
 			GmmsMessage a = find(l, "WA"), b = find(l, "WB"), c = find(l, "WC"), d = find(l, "WD");
@@ -110,6 +112,8 @@ public class WdqExpiryIT extends CoreBizSupport {
 			check(count("MsgID IN ('WA','WC') AND StatusCode=12000 AND ActionCode=0") == 2 && count("MsgID IN ('WB','WD') AND StatusCode=0") == 2,
 					"WQ-07 the DR'd rows marked Retrieved (12000, ActionCode 0), the others unchanged: "
 							+ count("MsgID IN ('WA','WC') AND StatusCode=12000") + " " + count("MsgID IN ('WB','WD') AND StatusCode=0"));
+			check(jedis.exists(com.king.gmms.messagequeue.DrLookup.wdqMarkKey("OUT-WA")) && jedis.exists(com.king.gmms.messagequeue.DrLookup.wdqMarkKey("OUT-WC")),
+					"WQ-16 the rows kept for the vendor's late DR keep their WDQ marks (Core still looks in WDQ for it)");
 			GmmsMessage late = msm.getGmmsMessageByOutMsgID("OUT-WA");
 			check(late != null && GmmsStatus.RETRIEVED.getText().equalsIgnoreCase(late.getStatusText()), "WQ-08a the vendor's DR coming later finds the Retrieved MT: "
 					+ (late == null ? "none" : late.getStatusText()));
@@ -143,6 +147,35 @@ public class WdqExpiryIT extends CoreBizSupport {
 			f.setMessageType(GmmsMessage.MSG_TYPE_SUBMIT);
 			msm.handleOutSubmitRes(f, false);
 			check(count("MsgID='WF'") == 0, "WQ-14 accepted with 60 min left: waits in Redis, not WDQ (the real now gave -420 min: WDQ)");
+			check(jedis.exists(com.king.gmms.messagequeue.DrLookup.wdqMarkKey("OUT-WE")) && !jedis.exists(com.king.gmms.messagequeue.DrLookup.wdqMarkKey("OUT-WF")),
+					"WQ-17 the MT straight to WDQ has its WDQ mark, the one waiting in Redis none");
+
+			// rows the expiry deletes (the channel's final expiry, from DateIn, before the customer's expiry), 2 a query
+			for (String id : new String[] { "WG1", "WG2", "WG3" }) {
+				msm.insertMessageToDB(waiting(id, 61, -1), MessageStoreManager.WDQ);
+			}
+			try (Statement s = admin.createStatement()) {
+				s.executeUpdate("UPDATE " + DB + ".WDQ SET DateIn = DATE_SUB(DateIn, INTERVAL 30 DAY) WHERE MsgID LIKE 'WG%'");
+			}
+			props.setProperty("MQM.ExpiredMessageBatchSize", "2");
+			ArrayList<GmmsMessage> g1 = msm.getExpiredMessage(MessageStoreManager.WDQ);
+			int took = 0;
+			boolean marksGone = true;
+			for (String id : new String[] { "WG1", "WG2", "WG3" }) {
+				if (find(g1, id) != null) {
+					took++;
+					marksGone &= !jedis.exists(com.king.gmms.messagequeue.DrLookup.wdqMarkKey("OUT-" + id)) && count("MsgID='" + id + "'") == 0;
+				}
+			}
+			check(took == 2, "WQ-18 MQM.ExpiredMessageBatchSize=2: a query takes 2 of the 3 expired rows: " + took);
+			check(marksGone, "WQ-19 the rows deleted at their expiry: their WDQ marks deleted with them");
+			ArrayList<GmmsMessage> g2 = msm.getExpiredMessage(MessageStoreManager.WDQ);
+			int took2 = 0;
+			for (String id : new String[] { "WG1", "WG2", "WG3" }) {
+				if (find(g2, id) != null) took2++;
+			}
+			check(took2 == 1 && count("MsgID LIKE 'WG%'") == 0, "WQ-20 the next run takes the last one: " + took2);
+			props.remove("MQM.ExpiredMessageBatchSize");
 		} catch (Throwable t) {
 			t.printStackTrace(System.out);
 			failures++;

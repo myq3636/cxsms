@@ -4,6 +4,7 @@ import java.lang.reflect.Method;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
+import java.util.Map;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.atomic.AtomicInteger;
 
@@ -128,5 +129,76 @@ public class StreamWriteBatchIT extends ItSupport {
 		lua = AttemptBatchIT.lua();
 		GmmsMessage one = mt("SWBONE", 56, -1, 0);
 		check(q.produceSubmitMessage(one) && AttemptBatchIT.lua() - lua == 1, "SWB-10 not batched: one Lua for the write as before");
+
+		// ---- at most StreamWriteBatchMax a Lua ----
+		c56.setStreamWriteBatch(1);
+		props.setProperty("StreamWriteBatchMax", "4");
+		props.setProperty("StreamWriteBatchInFlight", "1");
+		final int n2 = 100;
+		final AtomicInteger ok2 = new AtomicInteger();
+		final CountDownLatch go2 = new CountDownLatch(1), end2 = new CountDownLatch(n2);
+		long lua2 = AttemptBatchIT.lua();
+		for (int i = 0; i < n2; i++) {
+			final GmmsMessage m = mt("SWBM" + i, 56, -1, 0);
+			new Thread(() -> {
+				try {
+					go2.await();
+					if (q.produceSubmitMessage(m)) ok2.incrementAndGet();
+				} catch (Exception e) {
+					e.printStackTrace(System.out);
+				} finally {
+					end2.countDown();
+				}
+			}).start();
+		}
+		go2.countDown();
+		end2.await();
+		long calls2 = AttemptBatchIT.lua() - lua2;
+		check(ok2.get() == n2 && calls2 >= n2 / 4, "SWB-11 StreamWriteBatchMax=4: every write done, at least " + (n2 / 4)
+				+ " Lua for " + n2 + " (at most 4 a Lua): " + calls2);
+		props.setProperty("StreamWriteBatchMax", "64");
+
+		// ---- a write that waits longer than StreamWriteBatchMaxWaitMs goes on its own ----
+		java.lang.reflect.Field lanesF = StreamWriteBatcher.class.getDeclaredField("lanes");
+		lanesF.setAccessible(true);
+		Map<?, ?> lanes = (Map<?, ?>) lanesF.get(StreamWriteBatcher.getInstance());
+		Object lane = lanes.get(mq);
+		java.lang.reflect.Field inFlight = lane.getClass().getDeclaredField("inFlight");
+		inFlight.setAccessible(true);
+		synchronized (lane) {
+			inFlight.setInt(lane, 1);   // a batch on its way that never comes back
+		}
+		props.setProperty("StreamWriteBatchMaxWaitMs", "300");
+		c56.setStreamWriteBatchMaxWaitMs(-1);
+		GmmsMessage w = mt("SWBWAIT", 56, -1, 0);
+		long t0 = System.currentTimeMillis();
+		boolean wrote = q.produceSubmitMessage(w);
+		long waited = System.currentTimeMillis() - t0;
+		check(wrote && w.getRedisStreamID() != null && waited >= 300 && waited < 2000,
+				"SWB-12 the batch in flight does not come back: written on its own after StreamWriteBatchMaxWaitMs (" + waited + " ms)");
+		c56.setStreamWriteBatchMaxWaitMs(50);
+		GmmsMessage w2 = mt("SWBWAIT2", 56, -1, 0);
+		t0 = System.currentTimeMillis();
+		q.produceSubmitMessage(w2);
+		long waited2 = System.currentTimeMillis() - t0;
+		check(w2.getRedisStreamID() != null && waited2 >= 50 && waited2 < 300,
+				"SWB-13 cm StreamWriteBatchMaxWaitMs:50 of the customer over GmmsConfig's 300: " + waited2 + " ms");
+		synchronized (lane) {
+			inFlight.setInt(lane, 0);
+		}
+		c56.setStreamWriteBatchMaxWaitMs(-1);
+
+		// ---- the whole Lua fails (a key of another type that is not pcall'd): every write of the batch fails ----
+		String bell = StreamQueueManager.ZSET_MT_PENDING_ACTIVE;
+		String saved = jedis.type(bell);
+		java.util.Set<redis.clients.jedis.resps.Tuple> bells = "zset".equals(saved) ? new java.util.HashSet<>(jedis.zrangeWithScores(bell, 0, -1)) : null;
+		jedis.del(bell);
+		jedis.set(bell, "not a zset");
+		GmmsMessage f = mt("SWBFAIL", 56, -1, 0);
+		boolean failed = !q.produceSubmitMessage(f);
+		jedis.del(bell);
+		if (bells != null) for (redis.clients.jedis.resps.Tuple t : bells) jedis.zadd(bell, t.getScore(), t.getElement());
+		check(failed, "SWB-14 the batch Lua fails: the write reports failure (the Server answers the submit with an error)");
+		c56.setStreamWriteBatch(-1);
 	}
 }

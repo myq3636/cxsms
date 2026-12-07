@@ -170,7 +170,7 @@ public class EarlyDrIT extends ItSupport {
 				&& jedis.zcard(EarlyDrQueue.PROCESSING_ZSET) == 0 && AttemptBatchIT.drsOut("ED4") == 0,
 				"ED-04c still no original at q+T: dropped, not written back, no DR to the customer");
 
-		// ---- ED-05 the DR comes after t0+T (a backlog): looked for in WDQ, then queued, not dropped at once ----
+		// ---- ED-05 the DR comes after t0+T (a backlog): queued without a WDQ query, not dropped at once ----
 		dbLookups.set(0);
 		GmmsMessage d5 = earlyDr("ED5", T + 500);
 		handled(d5, "ED-05a");
@@ -232,6 +232,22 @@ public class EarlyDrIT extends ItSupport {
 		check(pending && dropped8 && entry("ED8B") == null,
 				"ED-08c marked in WDQ but not there: left pending while received less than T ago, dropped after (never queued)");
 		jedis.del(com.king.gmms.messagequeue.DrLookup.wdqMarkKey("OUT-ED8B"));
+		// the WDQ mark read with the lookups of a batch (one MGET), no GET of its own
+		com.king.gmms.messagequeue.DrLookup.markInWdq("OUT-ED12M", 600);
+		com.king.gmms.messagequeue.DrLookup.beginBatch(java.util.Arrays.asList("OUT-ED12M", "OUT-ED12N"));
+		long gets = AttemptBatchIT.cmd("get");
+		boolean marked = com.king.gmms.messagequeue.DrLookup.inWdq("OUT-ED12M");
+		long getsMarked = AttemptBatchIT.cmd("get") - gets;
+		boolean notMarked = !com.king.gmms.messagequeue.DrLookup.inWdq("OUT-ED12N");
+		com.king.gmms.messagequeue.DrLookup.endBatch();
+		jedis.del(com.king.gmms.messagequeue.DrLookup.wdqMarkKey("OUT-ED12M"));
+		check(marked && getsMarked == 0 && notMarked, "ED-12 in a batch the WDQ mark comes with the MGET of the lookups: no GET of its own");
+		// a DR written back with its original: read back with it
+		StreamQueueManager.getInstance().produceInboundDeliveryReport(AttemptBatchIT.vendorDr("OUT-ED13", "8_ED13"), "ORIGINAL-ED13");
+		List<GmmsMessage> r13 = read();
+		check(r13.size() == 1 && "ORIGINAL-ED13".equals(r13.get(0).getAttachedOriginal()),
+				"ED-13 the original written with the DR is read back with it (GmmsMessage.attachedOriginal)");
+		for (GmmsMessage m : r13) ack(m);
 		// the MQM job deleted WDQ rows (their expired DRs given): their marks deleted with them
 		com.king.gmms.messagequeue.DrLookup.markInWdq("OUT-ED8C", 600);
 		com.king.gmms.messagequeue.DrLookup.markInWdq("OUT-ED8D", 600);
@@ -249,7 +265,7 @@ public class EarlyDrIT extends ItSupport {
 		check(c9 == 1 && entry("ED9") == null && read().isEmpty() && jedis.zcard(EarlyDrQueue.READY_ZSET) == 0,
 				"ED-09 an entry without its end: dropped after one lookup");
 
-		// ---- ED-11 Core does not look in WDQ (the MQM job does, for the batch) ----
+		// ---- ED-11 Core does not look in WDQ for a DR without a WDQ mark ----
 		dbLookups.set(0);
 		GmmsMessage d11 = earlyDr("ED11", 0);
 		handled(d11, "ED-11a");
@@ -264,8 +280,10 @@ public class EarlyDrIT extends ItSupport {
 
 		// ---- ED-10 switched off: never queued ----
 		props.setProperty("EarlyDr.Enable", "false");
+		int db10 = dbLookups.get();
 		GmmsMessage d10 = earlyDr("ED10", 0);
 		handled(d10, "ED-10a");
+		check(dbLookups.get() == db10 + 1, "ED-10c EarlyDr.Enable=false: Core looks in WDQ itself (no mark needed)");
 		check(jedis.zcard(EarlyDrQueue.READY_ZSET) == 0 && entry("ED10") == null,
 				"ED-10b EarlyDr.Enable=false: stored as before, nothing queued");
 		props.remove("EarlyDr.Enable");
