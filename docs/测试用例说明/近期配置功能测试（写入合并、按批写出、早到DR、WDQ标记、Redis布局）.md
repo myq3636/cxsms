@@ -91,9 +91,9 @@
 | ED-06 | 有标记但 WDQ 里还没有 | 标记在、WDQ 查不到 | 收到不到 T：不确认、留给重投；超过 T：丢弃 | 已有 ED-08c |
 | ED-07 | 没有标记不查 WDQ | 新 DR、超过 T 的 DR | 都进队列，WDQ 查询次数 0 | 已有 ED-11 |
 | ED-08 | 删 WDQ 行时删标记 | `deleteWdqMarks` | 标记删除 | 已有 ED-08d（只测方法本身） |
-| ED-09 | 写 WDQ 时写标记、过期时间 | `insertMessageToDB(msg, WDQ)` | `drl:wdq:{outMsgId}` 存在，TTL 超过 47 小时（到有效期 + `DRClearTime` 48 小时） | **手动套件** WdqExpiryIT WQ-15、WQ-17（12-07 补，未跑） |
-| ED-10 | MQM 过期删行删标记 | WDQ 一行到期、直接删除（DateIn 往前改 30 天，通道最终有效期早于客户有效期） | 过期 DR 发给客户，行和标记都删 | **手动套件** WQ-19（12-07 补，未跑） |
-| ED-11 | 保留行保留标记 | 通道最终有效期比客户长，行改成 12000 Retrieved | 标记保留；之后通道 DR 到达能找到原消息 | **手动套件** WQ-16、WQ-08a（12-07 补，未跑） |
+| ED-09 | 写 WDQ 时写标记、过期时间 | `insertMessageToDB(msg, WDQ)` | `drl:wdq:{outMsgId}` 存在，TTL 超过 47 小时（到有效期 + `DRClearTime` 48 小时） | **手动套件** WdqExpiryIT WQ-15、WQ-17（12-07 补，12-08 通过） |
+| ED-10 | MQM 过期删行删标记 | WDQ 一行到期、直接删除（DateIn 往前改 30 天，通道最终有效期早于客户有效期） | 过期 DR 发给客户，行和标记都删 | **手动套件** WQ-19（12-07 补，12-08 通过） |
+| ED-11 | 保留行保留标记 | 通道最终有效期比客户长，行改成 12000 Retrieved | 标记保留；之后通道 DR 到达能找到原消息 | **手动套件** WQ-16、WQ-08a（12-07 补，12-08 通过） |
 | ED-12 | 批量读标记 | 一批两条，一条有标记 | 标记和匹配数据在同一次 MGET 读到，没有单独的 GET | 已有 EarlyDrIT ED-12（12-07 补） |
 | ED-13 | 写回的原消息读得回 | 带 `original` 写入站 DR 流，再读出 | `GmmsMessage.attachedOriginal` 是写进去的原消息 | 已有 ED-13（12-07 补）；进死信流后保留 `original` 仍**待补** |
 | ED-14 | 关闭早到队列 | `EarlyDr.Enable=false` | 不进早到队列，按原来的方式处理（Core 自己查 WDQ，查不到存起来） | 已有 ED-10a/b、ED-10c（12-07 补：Core 自己查一次 WDQ） |
@@ -102,7 +102,7 @@
 
 | 编号 | 场景 | 步骤 | 期望 | 现状 |
 |---|---|---|---|---|
-| WQ-01 | 每次查询行数 | WDQ 插入 3 条要删的过期行，`MQM.ExpiredMessageBatchSize=2`，跑两轮 | 第一轮取 2 条，第二轮取剩下 1 条 | **手动套件** WQ-18、WQ-20（12-07 补，未跑） |
+| WQ-01 | 每次查询行数 | WDQ 插入 3 条要删的过期行，`MQM.ExpiredMessageBatchSize=2`，跑两轮 | 第一轮取 2 条，第二轮取剩下 1 条 | **手动套件** WQ-18、WQ-20（12-07 补，12-08 通过） |
 | WQ-02 | 行数热加载 | 运行中改成 100，`RELOAD_GMMS_CONFIG` | 下一轮按 100 取 | **测试环境** |
 | WQ-03 | 30 分钟搬进 WDQ | `Redis_RetrieveRedisInterval=30`，MT 提交 30 分钟后没有最终 DR | 匹配数据从 Redis 删掉、写进 WDQ、写标记；之后的通道 DR 由 Core 查 WDQ 匹配 | DrLookupIT 已测搬迁（DL-0x，短间隔）；标记部分 **测试环境** |
 | WQ-04 | 快过期的直接写 WDQ | 原消息离过期不到 10 分钟 | 写 WDQ 并写标记，DR 能匹配 | **测试环境** |
@@ -153,6 +153,6 @@
 | EarlyDrIT | ED-10c、ED-12、ED-13 | 31 项通过 |
 | NoDrChannelIT（新套件，通道 82 配 `ChlIsSupportDeliveryReport: No`） | ND-01～ND-06 | 7 项通过 |
 | MultiMaster4IT（`-Dmm.masters=4`，run.sh 多起 Redis 16384） | 4 主库分片均匀 | 12 项通过；MultiMasterIT、MultiMaster3IT 仍 12 / 12 |
-| WdqExpiryIT（手动） | WQ-15～WQ-20 | 编译通过；回归环境没有 MySQL，**还没跑** |
+| WdqExpiryIT（手动） | WQ-15～WQ-20 | 2026-12-08 连测试服务器 MySQL（临时库）跑：23 项全部通过 |
 
 还没有自动化的：ED-13 的死信部分、WQ-02～WQ-04、RT-01、RL-01/03～05、MR-02、LG-01、PC-01（测试环境或压测里做）。

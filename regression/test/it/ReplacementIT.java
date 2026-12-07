@@ -143,6 +143,10 @@ public class ReplacementIT extends CoreContentIT {
 		cm.append(cust("V902", 902, retry)).append(cust("V903", 903, ""));
 		cm.append(cust("V907", 907, "Foreword: FW:\nChlMsgSplit: yes\nSMSOptionAsciiMsgSplitLen: 70\nMsgSplitLen: 70\n"));
 		cm.append(cust("R904", 904, "")).append(cust("R905", 905, "")).append(cust("R906", 906, ""));
+		// RX: an HTTP channel with the sender pool and pass-through (docs/测试用例说明/替换配置与近期配置项生效检查测试 RX-11)
+		cm.append("\n[V908]\nCCBSSID: 908\nA2PPlayerType: operator\nProtocol: HTTP\nChlQueue: CommonHttpClient\nChlInit: true\nChlURL: http://127.0.0.1:18080/sms\n"
+				+ "SMSOptionAdvancedSenderReplacement: true\n");
+		cm.append(cust("R909", 909, ""));
 		// A: content replacement policy
 		cm.append(cust("R810", 810, "SMSOptionContentReplacementPolicy: (prefix=all,value=foo:bar|hello^world:hi|spam|你好:您好)"
 				+ ";(prefix=86,value=baz:qux|\\{@phone#(\\d+)\\}:\\{@phone#(\\d+)\\})"
@@ -218,6 +222,7 @@ public class ReplacementIT extends CoreContentIT {
 		route("R905", 905, "A2PMainRouting: (Priority=30,PhonePrefix=6202,Relay=V902)", "A2PBackupRouting: (Priority=30,PhonePrefix=6202,Relay=V903)");
 		route("R897", 897, "A2PMainRouting: (Priority=30,PhonePrefix=62,Relay=V831)");
 		route("R898", 898, "A2PMainRouting: (Priority=30,PhonePrefix=62,Relay=V896)", "A2PBackupRouting: (Priority=30,PhonePrefix=62,Relay=V899)");
+		route("R909", 909, "A2PMainRouting: (Priority=30,PhonePrefix=6230,Relay=V908)");
 		route("R852", 852, "A2PMainRouting: (Priority=30,PhonePrefix=86,Relay=V801)");
 		route("R853", 853, "A2PMainRouting: (Priority=30,PhonePrefix=86,Relay=V815)");
 		route("R854", 854, "A2PMainRouting: (Priority=30,PhonePrefix=86,Relay=V819)");
@@ -867,6 +872,102 @@ public class ReplacementIT extends CoreContentIT {
 			g = sent(msg(900, "S1", "621612345678", "otp 1234"), 896);
 			check(g != null && "KW1".equals(g.getSenderAddress()) && logLine("", "KeywordId ignored, it is for ContentReplacement") != null,
 					"VP-15 KeywordId in senderReplacement.cfg: ignored (WARN), the sender replaced as before: " + (g == null ? "none" : g.getSenderAddress()));
+
+			// ================= RX. what SP, SR and VP left out (docs/测试用例说明/替换配置与近期配置项生效检查测试 2.2) =================
+			// RX-01: PoolMode=recipient picks by the recipient alone: two pools parsed apart (two modules, a restart) agree
+			Class<?> poolClass = Class.forName("com.king.gmms.domain.SenderPool");
+			java.lang.reflect.Method parse = poolClass.getDeclaredMethod("parse", String.class, String.class, String.class);
+			java.lang.reflect.Method pick = poolClass.getDeclaredMethod("pick", GmmsMessage.class);
+			parse.setAccessible(true);
+			pick.setAccessible(true);
+			Object pool1 = parse.invoke(null, "X|Y|Z|855%4", "recipient", "RX-01"), pool2 = parse.invoke(null, "X|Y|Z|855%4", "recipient", "RX-01");
+			boolean rxSame = true;
+			Set<String> rxSeen = new TreeSet<String>();
+			for (int i = 0; i < 20; i++) {
+				GmmsMessage m = msg(900, "S1", "6281" + (10000000 + i * 7919), "hi");
+				String p1 = (String) pick.invoke(pool1, m), p2 = (String) pick.invoke(pool2, m);
+				rxSame &= p1.equals(p2) && p1.equals(pick.invoke(pool1, m));
+				rxSeen.add(p1.matches("855\\d{4}") ? "855xxxx" : p1);
+			}
+			check(rxSame && rxSeen.size() > 1, "RX-01 PoolMode=recipient: two pools parsed apart pick the same for each of 20 recipients " + rxSeen);
+
+			final String RX = "[S896]\nCCBSSID: 896\nSenderReplacement: (PhonePrefix=6221,SenderAddress=all,ReplaceTo=855%4,Ossid=-1,Rssid=896,PoolMode=recipient)"
+					+ ";(PhonePrefix=6222,SenderAddress=all,ReplaceTo=A:0,Ossid=-1,Rssid=896)"
+					+ ";(PhonePrefix=6223,SenderAddress=all,ReplaceTo=A:3|B,Ossid=-1,Rssid=896)\n\n"
+					+ "[S843]\nCCBSSID: 843\nSenderReplacement: (PhonePrefix=852,SenderAddress=all,ReplaceTo=EX1,Ossid=-1,Rssid=843,ExcludeOssid=871,ExcludeSenderAddress=VIP1)"
+					+ ";(PhonePrefix=852,SenderAddress=all,ReplaceTo=EX2,Ossid=-1,Rssid=843)\n\n"
+					+ "[S897]\nCCBSSID: 897\nSenderReplacement: (PhonePrefix=6205,SenderAddress=all,ReplaceTo=X|Y|Z,Ossid=897,Rssid=-1,PoolMode=recipient)\n\n"
+					+ "[S908]\nCCBSSID: 908\nSenderReplacement: (PhonePrefix=6230,SenderAddress=all,ReplaceTo=H1|H2,Ossid=-1,Rssid=908)\n";
+			conf("senderReplacement.cfg", RX);
+			jedis.publish("channel:gmms:control", "RELOAD_PHONE_PREFIX");
+			Thread.sleep(1500);
+			Map<String, Integer> rx1 = senders(900, "S1", "622111111111", 5, 896), rx2 = senders(900, "S1", "622122222222", 5, 896);
+			check(rx1.size() == 1 && rx2.size() == 1 && rx1.keySet().iterator().next().matches("855\\d{4}") && rx2.keySet().iterator().next().matches("855\\d{4}"),
+					"RX-02 855%4 with PoolMode=recipient: one number for each recipient, 855 and 4 digits " + rx1 + " " + rx2);
+			c = senders(900, "S1", "622212345678", 3, 896);
+			check(c.equals(java.util.Collections.singletonMap("A:0", 3)), "RX-03 ReplaceTo=A:0 (one value, no pool): A:0 as it is " + c);
+			c = senders(900, "S1", "622312345678", 200, 896);
+			check(c.keySet().equals(new TreeSet<String>(Arrays.asList("A", "B"))) && c.get("A") >= 120 && c.get("A") <= 180,
+					"RX-04 A:3|B (B weight 1): A about 150 of 200 " + c);
+			GmmsMessage x1 = sent(msg(871, "OTHER", "85212345678", "hi"), 843);
+			GmmsMessage x2 = sent(msg(873, "VIP1", "85212345678", "hi"), 843);
+			GmmsMessage x3 = sent(msg(873, "OTHER", "85212345678", "hi"), 843);
+			check(x1 != null && "EX2".equals(x1.getSenderAddress()) && x2 != null && "EX2".equals(x2.getSenderAddress()) && x3 != null && "EX1".equals(x3.getSenderAddress()),
+					"RX-05 ExcludeOssid and ExcludeSenderAddress on one rule: R871 and VIP1 the next rule, the others this one: "
+							+ (x1 == null ? "none" : x1.getSenderAddress()) + " " + (x2 == null ? "none" : x2.getSenderAddress()) + " " + (x3 == null ? "none" : x3.getSenderAddress()));
+			GmmsMessage cd = sent(msg(897, "S1", "620577777777", "hi"), 831);
+			if (cd != null) {
+				CoreDrBizIT.accept(cd);
+				CoreDrBizIT.vendorDr(cd, GmmsStatus.DELIVERED);
+				GmmsMessage cdr = dr(897, cd.getMsgID(), 6000);
+				check(Arrays.asList("X", "Y", "Z").contains(cd.getSenderAddress()) && cdr != null && "S1".equals(cdr.getSenderAddress()),
+						"RX-12 customer side pool: sent as " + cd.getSenderAddress() + ", the customer's DR has its own S1: " + (cdr == null ? "none" : cdr.getSenderAddress()));
+			} else check(false, "RX-12 not sent");
+
+			Path ctf2 = Paths.get(home + "conf/contentTemplate.cfg");
+			Files.write(ctf2, new String(Files.readAllBytes(ctf2), "UTF-8").replace("[MKT]\nEnglish: sale", "[MKT]\nEnglish: sale\nUNICODE: 优惠").getBytes("UTF-8"));
+			jedis.publish("channel:gmms:control", "RELOAD_CONTENT_TEMPLATE");
+			String rxAll = ",SenderAddress=all,Ossid=-1,Rssid=902)";
+			conf("vendorTemplateReplacement.cfg", "[VT902]\nCCBSSID: 902\nContentReplacement: (PhonePrefix=6208,KeywordId=MKT,PassThrough=true,SenderAddress=all,Ossid=-1,Rssid=902,ExcludeOssid=904)"
+					+ ";(PhonePrefix=6208,TemplateId=T1" + rxAll
+					+ ";(PhonePrefix=6201,TemplateId=NOPE,NoCodePassThrough=true" + rxAll
+					+ ";(PhonePrefix=6203,PassThrough=yes,TemplateId=T1" + rxAll
+					+ ";(PhonePrefix=6204,KeywordId=MKT,TemplateId=T1" + rxAll + ";(PhonePrefix=6204,KeywordId=BANK,TemplateId=T1" + rxAll
+					+ ";(PhonePrefix=6204,TemplateId=T2" + rxAll + "\n\n"
+					+ "[VT908]\nCCBSSID: 908\nContentReplacement: (PhonePrefix=6230,KeywordId=MKT,PassThrough=true,SenderAddress=all,Ossid=-1,Rssid=908)"
+					+ ";(PhonePrefix=6230,TemplateId=T1,SenderAddress=all,Ossid=-1,Rssid=908)\n");
+			jedis.publish("channel:gmms:control", "RELOAD_VENDOR_REPLACE");
+			Thread.sleep(1500);
+			GmmsMessage v6a = sent(msg(904, "S", "620812345678", "sale 1234"), 902), v6b = sent(msg(906, "S", "620812345678", "sale 1234"), 902);
+			check(is(v6a, "your code is 1234 ok") && is(v6b, "sale 1234"),
+					"RX-06 pass-through rule with ExcludeOssid=904: R904 skips it (the template), R906 passes through: " + text(v6a) + " / " + text(v6b));
+			GmmsMessage v7 = sent(ucs2(906, "S", "620812345678", "优惠 1234"), 902);
+			check(is(v7, "优惠 1234"), "RX-07 keyword MKT by its UNICODE line, a UCS2 text: passed through: " + text(v7));
+			GmmsMessage v8 = msg(904, "S", "620112345678", "otp 1234");
+			q.produceSubmitMessage(v8);
+			String d8 = drOf(904, v8.getMsgID());
+			check(out(902, v8.getMsgID(), 1) == null && "10503".equals(d8), "RX-08 NoCodePassThrough with a template not in contentTemplate.cfg: not sent, DR 10503: " + d8);
+			GmmsMessage v9 = sent(msg(904, "S", "620312345678", "promo 1234"), 902);
+			check(is(v9, "your code is 1234 ok") && warned("PassThrough=yes is not true or false"),
+					"RX-09 PassThrough=yes: false (WARN), the template: " + text(v9));
+			GmmsMessage v10 = sent(msg(904, "S", "620412345678", "bank 1234"), 902), v10b = sent(msg(904, "S", "620412345678", "otp 1234"), 902);
+			check(is(v10, "your code is 1234 ok") && is(v10b, "sender tpl 1234") && !warned("never used for PhonePrefix 6204"),
+					"RX-10 two rules apart only by KeywordId: no WARN, bank by the second, the others T2: " + text(v10) + " / " + text(v10b));
+			// an HTTP channel's MTs go to stream:http:submit:{rssid}:*, not mt:routed
+			Set<String> h = new TreeSet<String>();
+			GmmsMessage hs = null, ho = null;
+			for (int i = 0; i < 12; i++) {
+				final GmmsMessage m = msg(909, "S1", "623012345678", i % 2 == 0 ? "sale 1234" : "otp 1234");
+				q.produceSubmitMessage(m);
+				waitFor(() -> !inStreams("stream:http:submit:908:*", m.getMsgID()).isEmpty(), 4000);
+				List<GmmsMessage> got = inStreams("stream:http:submit:908:*", m.getMsgID());
+				GmmsMessage o = got.isEmpty() ? null : got.get(0);
+				h.add(o == null ? "none" : o.getSenderAddress());
+				if (i % 2 == 0 && (hs == null || is(o, "sale 1234"))) hs = o;
+				if (i % 2 == 1 && (ho == null || is(o, "your code is 1234 ok"))) ho = o;
+			}
+			check(h.equals(new TreeSet<String>(Arrays.asList("H1", "H2"))) && is(hs, "sale 1234") && is(ho, "your code is 1234 ok"),
+					"RX-11 HTTP channel (stream:http:submit): the pool " + h + ", pass-through " + text(hs) + ", template " + text(ho));
 		} catch (Throwable t) { t.printStackTrace(System.out); failures++; }
 		exit();
 	}

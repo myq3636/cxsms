@@ -3512,6 +3512,7 @@ public class A2PCustomerManager implements LifecycleListener {
 		}
 		if (blocks == null) {
 			log.warn("{} not loaded, the vendor template rules in use are kept ({} channel(s))", path, templateReplacementPrefix.size());
+			ConfigFilePublisher.getInstance().publishFailure("vendorTemplate");
 			return 1;
 		}
 		ConfigFilePublisher.getInstance().publishBlocks("vendorTemplate", path, blocks, "ok", null, null);

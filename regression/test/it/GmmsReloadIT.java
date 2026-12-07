@@ -143,5 +143,58 @@ public class GmmsReloadIT extends ItSupport {
 		Thread.sleep(20);
 		reload("GmmsConfigPublishEnable=false", "RedisStreamMaxDeliveries=9");
 		check(at.equals(jedis.hget(EFF, "_meta.loadedAt")), "R-07h GmmsConfigPublishEnable=false: not written");
+		Files.write(cfg, orig);
+		gu.reloadGmmsConfig("-a");
+
+		recentKeys();
+	}
+
+	/** GE-01..04: the keys added 2026-12-03..05 (docs/测试用例说明/替换配置与近期配置项生效检查测试 3.1) */
+	static void recentKeys() throws Exception {
+		GmmsUtility gu = GmmsUtility.getInstance();
+		String[] hot = { "StreamWriteBatchDefault=1", "StreamWriteBatchMaxWaitMs=7", "StreamWriteBatchMax=33", "StreamWriteBatchInFlight=1",
+				"CoreRoutedBatchProduce=false", "CoreOutboxBatchClaim=false", "MQM.ExpiredMessageBatchSize=321", "EarlyDr.Enable=false",
+				"RedisStreamConsumer.CoreResult.WorkerCorePoolSize=20", "RedisStreamConsumer.CoreResult.WorkerMaxPoolSize=20" };
+		long applied = logCount("Applied GmmsConfig: "), unknown = logCount("Unknown GmmsConfig: "), restart = logCount("Restart required GmmsConfig: ");
+		com.king.gmms.messagequeue.ResultStreamConsumer.getInstance().start();
+		java.lang.reflect.Field wp = com.king.gmms.messagequeue.ResultStreamConsumer.class.getDeclaredField("workerPool");
+		wp.setAccessible(true);
+		java.util.concurrent.ThreadPoolExecutor pool = (java.util.concurrent.ThreadPoolExecutor) wp.get(com.king.gmms.messagequeue.ResultStreamConsumer.getInstance());
+		int before = pool.getMaximumPoolSize();
+		int r = reload(hot);
+		boolean values = true;
+		StringBuilder wrong = new StringBuilder();
+		for (String kv : hot) {
+			String k = kv.split("=")[0], v = kv.split("=")[1];
+			if (!v.equals(prop(k))) {
+				values = false;
+				wrong.append(k).append('=').append(prop(k)).append(' ');
+			}
+		}
+		check(r == 0 && values && logCount("Applied GmmsConfig: ") - applied == hot.length && logCount("Unknown GmmsConfig: ") == unknown
+				&& logCount("Restart required GmmsConfig: ") == restart,
+				"GE-01 the " + hot.length + " new hot keys reload: all Applied, none Unknown or Restart required " + wrong
+						+ "(applied +" + (logCount("Applied GmmsConfig: ") - applied) + ")");
+		check(com.king.gmms.messagequeue.StreamWriteBatcher.enabledFor(9), "GE-01b StreamWriteBatchDefault=1: VENDOR9 (nothing in cm) batched at once");
+		check(!StreamQueueManager.routedBatchProduceEnabled() && !com.king.gmms.messagequeue.CoreOutboundOutboxManager.batchClaimEnabled(),
+				"GE-01c CoreRoutedBatchProduce, CoreOutboxBatchClaim off at once");
+		Map<String, String> h = jedis.hgetAll(EFF);
+		boolean inRedis = "ok".equals(h.get("_meta.reloadResult"));
+		for (String kv : hot) inRedis &= kv.split("=")[1].equals(h.get(kv.split("=")[0]));
+		check(inRedis && "".equals(h.get("_meta.pendingRestart")), "GE-02 the new values in " + EFF + ", _meta.reloadResult ok, nothing pending");
+		boolean grown = waitFor(() -> pool.getMaximumPoolSize() == 20, 12000);
+		check(grown, "GE-04 CoreResult WorkerMaxPoolSize 20: the running pool follows within the 5 s refresh (" + before + " -> " + pool.getMaximumPoolSize() + ")");
+
+		String interval = prop("Redis_RetrieveRedisInterval");
+		r = reload("Redis_RetrieveRedisInterval=45", "Redis_report_masters=127.0.0.1:16379,127.0.0.1:16383");
+		String pending = jedis.hget(EFF, "_meta.pendingRestart");
+		check(r == 0 && logCount("Restart required GmmsConfig: Redis_RetrieveRedisInterval") > 0
+				&& logCount("Restart required GmmsConfig: Redis_report_masters") > 0
+				&& java.util.Objects.equals(interval, prop("Redis_RetrieveRedisInterval"))
+				&& pending != null && pending.contains("Redis_RetrieveRedisInterval") && pending.contains("Redis_report_masters"),
+				"GE-03 Redis_RetrieveRedisInterval, Redis_report_masters: Restart required, the running value kept (" + prop("Redis_RetrieveRedisInterval")
+						+ "), _meta.pendingRestart " + pending);
+		Files.write(cfg, orig);
+		gu.reloadGmmsConfig("-a");
 	}
 }

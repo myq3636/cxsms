@@ -130,5 +130,88 @@ public class ConfigFileIT extends ItSupport {
 		// ---- F-08 a cm.cfg that cannot be parsed at all ----
 		Map<String, String> before = jedis.hgetAll(MOD);
 		System.out.println("    | " + MOD + " = " + before);
+
+		recentFields(cm, text);
+	}
+
+	/** some value of the version's hash contains every part */
+	static boolean anyValue(String key, String... parts) {
+		for (String v : jedis.hvals(key)) {
+			boolean all = true;
+			for (String p : parts) all &= v.contains(p);
+			if (all) return true;
+		}
+		return false;
+	}
+
+	/** GE-05..09: the fields added 2026-12-01..05 reach Redis (docs/测试用例说明/替换配置与近期配置项生效检查测试 3.1) */
+	static void recentFields(Path cm, String cmText) throws Exception {
+		Path sr = Paths.get(home + "conf/senderReplacement.cfg"), vt = Paths.get(home + "conf/vendorTemplateReplacement.cfg"),
+				ct = Paths.get(home + "conf/contentTemplate.cfg");
+		byte[] srOrig = Files.readAllBytes(sr), vtOrig = Files.readAllBytes(vt);
+		byte[] ctOrig = Files.exists(ct) ? Files.readAllBytes(ct) : null;
+		// the content template loads its three files together; the regression conf has none of them (the servers have all three)
+		Path portal = Paths.get(home + "conf/portalContentTemplate.cfg"), tid = Paths.get(home + "conf/templateId.cfg");
+		boolean portalMade = !Files.exists(portal), tidMade = !Files.exists(tid);
+		if (portalMade) Files.write(portal, new byte[0]);
+		if (tidMade) Files.write(tid, new byte[0]);
+		try {
+			// GE-05 cm: StreamWriteBatch, ChlIsSupportDeliveryReport, SMSOptionTemplateCodeIndex
+			String cv = ver("cm");
+			Files.write(cm, (cmText + "\n[GECUST98]\nCCBSSID: 98\nA2PPlayerType: operator\nProtocol: SMPP\nStreamWriteBatch: 1\n"
+					+ "StreamWriteBatchMaxWaitMs: 3\nChlIsSupportDeliveryReport: No\nSMSOptionTemplateCodeIndex: (prefix=62,value=2)\n").getBytes("UTF-8"));
+			control("RELOAD_CUSTOMER");
+			check(waitFor(() -> !cv.equals(ver("cm")) && jedis.exists(base("cm") + ":meta"), 15000), "GE-05a cm reload: new version " + ver("cm"));
+			JSONObject g98 = JSON.parseObject(jedis.hget(base("cm"), "GECUST98"));
+			check(g98 != null && "1".equals(g98.getString("StreamWriteBatch")) && "3".equals(g98.getString("StreamWriteBatchMaxWaitMs"))
+					&& "No".equals(g98.getString("ChlIsSupportDeliveryReport")) && "(prefix=62,value=2)".equals(g98.getString("SMSOptionTemplateCodeIndex"))
+					&& "ok".equals(jedis.hget(MOD, "cm.result")),
+					"GE-05b the new cm keys in Redis as written in the file, cm.result=" + jedis.hget(MOD, "cm.result") + ": " + g98);
+
+			// GE-06 senderReplacement.cfg: a pool and an exclusion, as written
+			String pv = ver("phonePrefix");
+			String rule = "(PhonePrefix=86,SenderAddress=all,ReplaceTo=GEA|GEB:2,Ossid=-1,Rssid=9,ExcludeOssid=31,PoolMode=recipient)";
+			Files.write(sr, ("[S9]\nCCBSSID: 9\nSenderReplacement: " + rule + "\n").getBytes("UTF-8"));
+			control("RELOAD_PHONE_PREFIX");
+			check(waitFor(() -> pv != null && !pv.equals(ver("phonePrefix")) && jedis.exists(base("phonePrefix") + ":meta"), 15000)
+					&& anyValue(base("phonePrefix"), "GEA|GEB:2", "ExcludeOssid=31", "PoolMode=recipient") && "ok".equals(jedis.hget(MOD, "phonePrefix.result")),
+					"GE-06 senderReplacement.cfg: the pool, ExcludeOssid and PoolMode in Redis as written (" + ver("phonePrefix") + ")");
+			check(!jedis.exists("config:file:phonePrefix:" + pv + ":meta"), "GE-06b the version before deleted (no module uses it)");
+
+			// GE-07 vendorTemplateReplacement.cfg: pass-through fields
+			String tv = ver("vendorTemplate");
+			Files.write(vt, ("[VT9]\nCCBSSID: 9\nContentReplacement: (PhonePrefix=all,KeywordId=GEKW,PassThrough=true,SenderAddress=all,Ossid=-1,Rssid=9)"
+					+ ";(PhonePrefix=all,TemplateId=T1,NoCodePassThrough=true,ExcludeKeywordId=GEKW,SenderAddress=all,Ossid=-1,Rssid=9)\n").getBytes("UTF-8"));
+			control("RELOAD_VENDOR_REPLACE");
+			check(waitFor(() -> tv != null && !tv.equals(ver("vendorTemplate")) && jedis.exists(base("vendorTemplate") + ":meta"), 15000)
+					&& anyValue(base("vendorTemplate"), "KeywordId=GEKW", "PassThrough=true", "NoCodePassThrough=true", "ExcludeKeywordId=GEKW"),
+					"GE-07 vendorTemplateReplacement.cfg: KeywordId, PassThrough, NoCodePassThrough, ExcludeKeywordId in Redis (" + ver("vendorTemplate") + ")");
+
+			// GE-08 contentTemplate.cfg: a keyword's line
+			String kv = ver("contentTemplate");
+			Files.write(ct, ((ctOrig == null ? "" : new String(ctOrig, "UTF-8") + "\n") + "[GEKW]\nEnglish: gekw1\n").getBytes("UTF-8"));
+			control("RELOAD_CONTENT_TEMPLATE");
+			check(waitFor(() -> ver("contentTemplate") != null && !ver("contentTemplate").equals(kv) && jedis.exists(base("contentTemplate") + ":meta"), 15000)
+					&& anyValue(base("contentTemplate"), "gekw1") && "lines".equals(jedis.hget(base("contentTemplate") + ":meta", "format")),
+					"GE-08 contentTemplate.cfg: the keyword line in Redis (" + kv + " -> " + ver("contentTemplate") + ")");
+
+			// GE-09 vendorTemplateReplacement.cfg cannot be read: the rules in use kept, recorded as failed, the version kept
+			String tv2 = ver("vendorTemplate");
+			Files.delete(vt);
+			control("RELOAD_VENDOR_REPLACE");
+			Thread.sleep(3000);
+			check(tv2.equals(ver("vendorTemplate")) && jedis.exists(base("vendorTemplate") + ":meta"),
+					"GE-09a the file deleted, RELOAD_VENDOR_REPLACE: the version in use kept " + ver("vendorTemplate"));
+			check("failed".equals(jedis.hget(MOD, "vendorTemplate.result")),
+					"GE-09b recorded as vendorTemplate.result=failed (design 1: a failed reload is recorded): " + jedis.hget(MOD, "vendorTemplate.result"));
+		} finally {
+			Files.write(sr, srOrig);
+			Files.write(vt, vtOrig);
+			if (ctOrig != null) Files.write(ct, ctOrig);
+			else Files.deleteIfExists(ct);
+			if (portalMade) Files.deleteIfExists(portal);
+			if (tidMade) Files.deleteIfExists(tid);
+			Files.write(cm, cmText.getBytes("UTF-8"));
+		}
 	}
 }
