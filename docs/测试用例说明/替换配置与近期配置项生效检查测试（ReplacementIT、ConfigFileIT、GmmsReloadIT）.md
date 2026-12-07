@@ -151,6 +151,7 @@ GmmsConfig 每次启动和 reload 后写到 state Redis 的 `config:effective:{�
 | GE-07 | E14 | 透传字段进 Redis | `vendorTemplateReplacement.cfg` 写 `PassThrough`、`KeywordId`，`RELOAD_VENDOR_REPLACE` | `config:file:vendorTemplate:{版本}` 里有这些字段 | ConfigFileIT |
 | GE-08 | E15 | 关键字进 Redis | 改 `contentTemplate.cfg` 的 `[MKT]`，`RELOAD_CONTENT_TEMPLATE` | `contentTemplate.version` 变了，对应行是新正则 | ConfigFileIT |
 | GE-09 | E14 | 文件写错时保留旧的 | `vendorTemplateReplacement.cfg` 改成读不了（权限）后 reload | `vendorTemplate.result=failed`，版本不变，规则仍按旧的处理 | ConfigFileIT |
+| GE-10 | E13 | `senderReplacement.cfg` 读不了时同样处理 | 删掉文件后 `RELOAD_PHONE_PREFIX`；再放回（多一块）后 reload | 删掉时版本不变、在用规则保留、`phonePrefix.result=failed`；放回后重新读、`ok`，两块都在 Redis | ConfigFileIT |
 
 ### 3.2 测试环境
 
@@ -172,7 +173,7 @@ GmmsConfig 每次启动和 reload 后写到 state Redis 的 `config:effective:{�
 | RX-07～RX-10 | ReplacementIT（VP 组） |
 | RX-11 | ClientHttpIT（通道处理对 HTTP 通道同样执行） |
 | GE-01～GE-04 | GmmsReloadIT |
-| GE-05～GE-09 | ConfigFileIT |
+| GE-05～GE-10 | ConfigFileIT |
 
 回归都在 A 的回归目录跑（`regression/run.sh ReplacementIT GmmsReloadIT ConfigFileIT`），等测试服务器可以用后再跑。
 
@@ -182,9 +183,10 @@ GmmsConfig 每次启动和 reload 后写到 state Redis 的 `config:effective:{�
 |---|---|---|
 | ReplacementIT | RX-01～RX-12（VP 组后面的 RX 组）；新增 HTTP 通道 V908、客户 R909 | 197 项全部通过 |
 | GmmsReloadIT | GE-01、GE-01b、GE-01c、GE-02、GE-03、GE-04 | 29 项全部通过 |
-| ConfigFileIT | GE-05a/b、GE-06、GE-06b、GE-07、GE-08、GE-09a/b | 23 项全部通过（GE-09b 修复代码后） |
+| ConfigFileIT | GE-05a/b、GE-06、GE-06b、GE-07、GE-08、GE-09a/b、GE-10a～c | 26 项全部通过（GE-09b、GE-10b 修复代码后）；ReplacementIT 另加 SR-12w（WARN），198 项全部通过 |
 
 - 第一次跑时 RX-11、GE-08 失败，都是测试的问题，已改：
   - RX-11：HTTP 通道的 MT 写在 `stream:http:submit:{rssid}:*`，不在 `mt:routed`；池那部分的内容原来不带验证码，被通道模板规则回了 10503。日志里 HTTP 通道的池替换（`sender S1 -> H2`）和透传（`[VENDOR-TPL] ... pass-through`）都正常。
   - GE-08：内容模板一次加载 `contentTemplate.cfg`、`portalContentTemplate.cfg`、`templateId.cfg` 三个文件，回归环境只有第一个，加载报错、Redis 没写。测试里临时建两个空文件（服务器上三个文件都有）。
 - **GE-09b 测出的代码缺口，已修复**：`A2PCustomerManager.loadVendorTemplateReplacement` 在文件读不了时只打 WARN 就返回，没有记失败，Redis 里仍是上一次的 `ok`；现在返回前调 `ConfigFilePublisher.publishFailure("vendorTemplate")`，记 `vendorTemplate.result=failed`，在用的规则和版本不变（GE-09a）。
+- **`senderReplacement.cfg` 读不了（2026-12-08 修复，GE-10、SR-12w）**：原来文件不存在或读不了时，`comparePhonePrefixConfBlocks` 拿到 null 抛 NullPointerException，被 `loadPhonePrefix` 吞掉直接返回 1：在用规则是保留的，但没有日志、Redis 仍记 `ok`，而且文件的修改时间已记下，文件放回后修改时间相同时不会重新读。现在打 WARN（`... not loaded, the sender replacement rules in use are kept`），记 `phonePrefix.result=failed`，修改时间清掉，下次 reload 一定重新读。

@@ -2095,6 +2095,9 @@ public class A2PCustomerManager implements LifecycleListener {
 			}
 
 		} catch (Exception ex) {
+			log.warn("{} not loaded, the sender replacement rules in use are kept ({} block(s)): {}",
+					GmmsUtility.getInstance().getPhonePrefixFile(), phonePrefixMap.size(), ex.getMessage());
+			ConfigFilePublisher.getInstance().publishFailure("phonePrefix");
 			return 1;
 		} finally {
 			confBlockMap2Remove.clear();
@@ -2676,8 +2679,16 @@ public class A2PCustomerManager implements LifecycleListener {
 			}else{
 				phonePrefixTime = modifiedTime;
 			}
-			
+
 			phonePrefixConfBlockMap4New = A2PCustomerConfig.parse(conf);
+			if (phonePrefixConfBlockMap4New == null) {
+				// missing or cannot be read (parse does not throw then): the rules in use are kept
+				phonePrefixTime = -1;   // looked at again on the next reload, even if its time is the same then
+				throw new CustomerConfigurationException(path + " cannot be read");
+			}
+		}
+		if (phonePrefixConfBlockMap4New == null) {
+			return false;
 		}
 		for (A2PCustomerConfig newCust : phonePrefixConfBlockMap4New.values()) {
 			A2PCustomerConfig oldCust = this.phonePrefixMap.remove(newCust.getShortName());// remove

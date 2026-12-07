@@ -694,6 +694,7 @@ public class ReplacementIT extends CoreContentIT {
 			Thread.sleep(1500);
 			g = sent(msg(870, "OLD7", N15, "hi"), 801);
 			check(g != null && "NEW7B".equals(g.getSenderAddress()), "SR-12 the file cannot be read (deleted): the rules in use kept: " + (g == null ? "none" : g.getSenderAddress()));
+			check(warned("not loaded, the sender replacement rules in use are kept"), "SR-12w the file cannot be read: a WARN, the rules in use kept");
 			conf("senderReplacement.cfg", "");
 			jedis.publish("channel:gmms:control", "RELOAD_PHONE_PREFIX");
 			Thread.sleep(1500);

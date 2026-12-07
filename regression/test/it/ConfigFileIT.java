@@ -204,6 +204,21 @@ public class ConfigFileIT extends ItSupport {
 					"GE-09a the file deleted, RELOAD_VENDOR_REPLACE: the version in use kept " + ver("vendorTemplate"));
 			check("failed".equals(jedis.hget(MOD, "vendorTemplate.result")),
 					"GE-09b recorded as vendorTemplate.result=failed (design 1: a failed reload is recorded): " + jedis.hget(MOD, "vendorTemplate.result"));
+
+			// GE-10 senderReplacement.cfg cannot be read: the same; once it is back, read again and ok
+			String pv2 = ver("phonePrefix");
+			byte[] srNow = Files.readAllBytes(sr);
+			Files.delete(sr);
+			control("RELOAD_PHONE_PREFIX");
+			Thread.sleep(3000);
+			check(pv2.equals(ver("phonePrefix")) && jedis.exists(base("phonePrefix") + ":meta"),
+					"GE-10a senderReplacement.cfg deleted, RELOAD_PHONE_PREFIX: the version in use kept " + ver("phonePrefix"));
+			check("failed".equals(jedis.hget(MOD, "phonePrefix.result")), "GE-10b recorded as phonePrefix.result=failed: " + jedis.hget(MOD, "phonePrefix.result"));
+			Files.write(sr, (new String(srNow, "UTF-8") + "\n[S31]\nCCBSSID: 31\nSenderReplacement: (PhonePrefix=86,SenderAddress=all,ReplaceTo=GEC,Ossid=-1,Rssid=31)\n").getBytes("UTF-8"));
+			control("RELOAD_PHONE_PREFIX");
+			check(waitFor(() -> !pv2.equals(ver("phonePrefix")) && "ok".equals(jedis.hget(MOD, "phonePrefix.result")), 15000)
+					&& anyValue(base("phonePrefix"), "ReplaceTo=GEC") && anyValue(base("phonePrefix"), "GEA|GEB:2"),
+					"GE-10c the file back (with one block more), RELOAD_PHONE_PREFIX: read again, phonePrefix.result=ok, both blocks in Redis");
 		} finally {
 			Files.write(sr, srOrig);
 			Files.write(vt, vtOrig);
