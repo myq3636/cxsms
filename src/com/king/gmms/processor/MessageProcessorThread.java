@@ -359,20 +359,7 @@ public class MessageProcessorThread extends RunnableMsgTask{
 				return;
 			}
 			
-			A2PCustomerInfo rcst= ctm.getCustomerBySSID(message.getRSsID());
-			if(rcst.getBlackholeDRSucRatio() == 0) {
-				message.setStatusCode(rcst.getBlackholeDrStatusCode());
-				message.setStatusText(GmmsStatus.getStatus(message.getStatusCode()).getText());
-			}else if (cst.getBlackholeDRSucRatio() == 0) {
-				message.setStatusCode(cst.getBlackholeDrStatusCode());
-				message.setStatusText(GmmsStatus.getStatus(message.getStatusCode()).getText());
-			}else {
-				if (GmmsUtility.isModifySuccessDR(cst.getSSID(), cst.getBlackholeDRSucRatio(), cst.getDrBiasRatio())) {
-					message.setStatus(GmmsStatus.DELIVERED);
-				}else {
-					message.setStatus(GmmsStatus.UNDELIVERABLE);
-				}
-			}
+			setBlackholeDrStatus(message, cst, ctm.getCustomerBySSID(message.getRSsID()));
 			
 			
 			// 7)	If ossid need DR,  send IN_DR
@@ -399,6 +386,34 @@ public class MessageProcessorThread extends RunnableMsgTask{
 		}
 	}
 	
+	/**
+	 * The status of the DR to the customer of a blackholed MT, the first that is set: BlackholeDrStatusCode of the
+	 * customer; SMSOptionBlackholeDRSuccessRatio of the customer (delivered or not by the ratio); BlackholeDrStatusCode
+	 * of the channel (rssid: the blackhole channel, or the channel the routing chose for BlackholePercent); DELIVERED.
+	 */
+	private void setBlackholeDrStatus(GmmsMessage message, A2PCustomerInfo cst, A2PCustomerInfo rcst) {
+		Integer code = cst.getBlackholeDrStatusCode();
+		String from = "customer";
+		if (code == null && cst.getBlackholeDRSucRatio() != 0) {
+			boolean delivered = GmmsUtility.isModifySuccessDR(cst.getSSID(), cst.getBlackholeDRSucRatio(), cst.getDrBiasRatio());
+			message.setStatus(delivered ? GmmsStatus.DELIVERED : GmmsStatus.UNDELIVERABLE);
+			from = "customer ratio " + cst.getBlackholeDRSucRatio();
+		} else {
+			if (code == null && rcst != null) {
+				code = rcst.getBlackholeDrStatusCode();
+				from = "channel " + rcst.getSSID();
+			}
+			if (code == null) {
+				code = GmmsStatus.DELIVERED.getCode();
+				from = "default";
+			}
+			message.setStatusCode(code);
+			message.setStatusText(GmmsStatus.getStatus(code).getText());
+		}
+		log.info(message, "[BLACKHOLE-DR] ossid={} rssid={} status={} from {}",
+				message.getOSsID(), message.getRSsID(), message.getStatusCode(), from);
+	}
+
 	/**
 	 * isSupport system management
 	 * 
@@ -803,7 +818,7 @@ public class MessageProcessorThread extends RunnableMsgTask{
 						text = gmmsUtility.replacePhonePattern(text, key, recipient);
 					} else {
 						Pattern pattern = Pattern.compile(key);
-						text = pattern.matcher(text).replaceAll(replacement(value.trim(), pattern.matcher("").groupCount()));
+						text = pattern.matcher(text).replaceAll(replacement(trimValue(value), pattern.matcher("").groupCount()));
 					}
 				} catch (Exception e) {
 					log.warn(message, "[CONTENT-REPLACE] ossid={} prefix={} rule {}:{} skipped: {}", message.getOSsID(), prefix, key, value, e.toString());
@@ -821,13 +836,18 @@ public class MessageProcessorThread extends RunnableMsgTask{
 	}
 
 	/**
-	 * a replacement for replaceAll: $n stays a reference to group n of the key when the key has that group, any other
-	 * $ and \ are literal ("price:$5" gives "$5")
+	 * a replacement for replaceAll: \x is x as it is ("\ " a space, "\$" a $, "\\" a \), as replaceAll takes it;
+	 * $n stays a reference to group n of the key when the key has that group, any other $ is literal ("price:$5"
+	 * gives "$5"); a \ at the end is literal
 	 */
 	static String replacement(String value, int groups) {
 		StringBuilder b = new StringBuilder();
 		for (int i = 0; i < value.length(); i++) {
 			char c = value.charAt(i);
+			if (c == '\\' && i + 1 < value.length()) {
+				b.append(c).append(value.charAt(++i));
+				continue;
+			}
 			boolean reference = c == '$' && i + 1 < value.length() && Character.isDigit(value.charAt(i + 1))
 					&& value.charAt(i + 1) - '0' <= groups;
 			if (c == '\\' || (c == '$' && !reference)) {
@@ -836,6 +856,25 @@ public class MessageProcessorThread extends RunnableMsgTask{
 			b.append(c);
 		}
 		return b.toString();
+	}
+
+	/** the value without the spaces around it, apart from a space written as "\ " at its end */
+	static String trimValue(String value) {
+		int start = 0, end = value.length();
+		while (start < end && Character.isWhitespace(value.charAt(start))) {
+			start++;
+		}
+		while (end > start && Character.isWhitespace(value.charAt(end - 1))) {
+			int slashes = 0;
+			while (end - 2 - slashes >= start && value.charAt(end - 2 - slashes) == '\\') {
+				slashes++;
+			}
+			if (slashes % 2 == 1) {
+				break;
+			}
+			end--;
+		}
+		return value.substring(start, end);
 	}
 
 	/**

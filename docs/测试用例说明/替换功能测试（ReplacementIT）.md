@@ -65,6 +65,10 @@ cat regression/.work/results/ReplacementIT.txt
 | R812 | `…(prefix=all,value=[0-9]{6}:******)` |
 | R813 | `…(prefix=all,value=LONGWORD:0123456789012345678901234567890123456789)` |
 | R814、R851 | `…(prefix=all,value=foo:foofoo)` |
+| R760 | `…(prefix=all,value=b1:c1\|c1:d1\|d1:e1\|e1:f1)` |
+| R761 | `…(prefix=all,value=b1:c1\|c1:d1);(prefix=all,value=d1:e1\|e1:f1)` |
+| R762 | `…(prefix=86,value=([\s\S]{6})(http):\ CODE http\|(.{5})(http):CODE http\|credito:CODE\|cliente:CODE)` |
+| R763 | `…(prefix=all,value=foo:\$5\|bar:a\\b\|qux:\ Q\ \|end:E\\|zz:zz)` |
 | R852 | `…(prefix=all,value=([0-9]{3})[0-9]{4}:$1****)` |
 | R826 | `SMSOptionTemplateCodeRegex: [A-Z]{2}[0-9]{4}` |
 | R840 | `SMSOptionAdvancedSenderReplacement: true` |
@@ -80,6 +84,7 @@ cat regression/.work/results/ReplacementIT.txt
 | 客户 | 规则 |
 |---|---|
 | R810～R812 | `86;852 → V801` |
+| R760～R763 | `86 → V801` |
 | R813 | `86 → V804` |
 | R814 | 主 `86 → V807`，备份 `86 → V808` |
 | R820、R826 | `86 → V801`，`ReplaceContentByTemplate=T1` |
@@ -179,6 +184,10 @@ SenderReplacement: (PhonePrefix=86,SenderAddress=OLD6,ReplaceTo=NEW6,Ossid=-1,Rs
 | CR-08b | `([0-9]{3})[0-9]{4}:$1****`，`call 1234567 now` | `call 123**** now`（分组引用照常） |
 | CR-09 | 替换后 86 字符，通道按 70 拆 | 先替换后拆分：2 段 |
 | CR-10a/b | `foo:foofoo`，主通道 V807 失败改走 V808 | 主通道、备份通道都是 `foofoo` |
+| CR-11a | R760，`b1` | `f1`：同一组的规则按写的顺序执行（2026-12-08 之前按 HashMap 顺序：e1、d1、c1、b1，得到 `c1`） |
+| CR-11b | R761，`b1`，同一 prefix 写了两组 | `f1`：两组合并，后一组的规则排在后面（之前只有后一组生效，`b1` 不变） |
+| CR-12 | R762，西班牙语内容 `…reclamala! https://cutt.ly/…`（生产上的写法） | `…recla CODE https://cutt.ly/…`：`\ ` 是空格（替换值两端去空格，开头的空格要这样写）；第 2 条 `(.{5})(http)` 再匹配一次，结果不变（2026-12-08 之前多一个 `\`：`recla\ CODE https`） |
+| CR-13 | R763，`foo bar qux end` | `$5 a\b  Q  E\`：`\$5` 是 `$5`，`\\` 是 `\`，`qux` 换成 ` Q `（结尾的 `\ ` 保留，后面跟着 `\|`），末尾单独的 `\` 按字面 |
 
 ### 4.2 模板替换
 
@@ -430,6 +439,7 @@ VT-03、VT-09 在修复前失败：较长前缀命中后只再看 `all`，不退
 | 2026-12-01 | 测试服务器，实现验证码取第几次、按国家、捕获组后单独运行（4.12），和 FunctionSyncIT 一起 | 148 项全部通过；FunctionSyncIT 77 项全部通过 |
 | 2026-12-01 | 测试服务器，实现 sender 池后单独运行（4.13），和 FunctionSyncIT、CoreContentIT 一起 | 163 项全部通过；另外两个 77、36 项全部通过 |
 | 2026-12-01 | 测试服务器，实现内容透传后单独运行（4.14） | 185 项全部通过 |
+| 2026-12-08 | 测试服务器，内容替换改为反斜杠转义、按书写顺序执行（R760～R763，CR-11～13）后单独运行，和 CoreRouteIT、FunctionSyncIT 一起；之后全量回归 | 202 项全部通过；FunctionSyncIT 77 项全部通过；全量 2822 项通过、0 失败 |
 
 ## 7. 没有覆盖到的
 

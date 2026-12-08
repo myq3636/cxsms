@@ -3,13 +3,17 @@ package it;
 import com.king.message.gmms.GmmsMessage;
 import com.king.message.gmms.GmmsStatus;
 
-/** Core routing priority: number, sender, keyword, prefix, backup, default; proportional split; blackhole. */
+/** Core routing priority: number, sender, keyword, prefix, backup, default; proportional split; blackhole and its DR status. */
 public class CoreRouteIT extends CoreBizSupport {
 	public static void main(String[] a) throws Exception {
 		home = System.getProperty("a2p_home");
 		StringBuilder cm = new StringBuilder(cust("V401", 401, "") + cust("V402", 402, "") + cust("V403", 403, "") + cust("V404", 404, "") + cust("V405", 405, ""));
 		cm.append(cust("R500", 500, "")).append(cust("R501", 501, "")).append(cust("R502", 502, "")).append(cust("R503", 503, "CustomerServiceType: SVC\n"));
 		cm.append(cust("R504", 504, "BlackholePercent: (Percent=100)\n")).append(cust("R505", 505, "")).append(cust("BH", 490, "Role: blackhole\n")).append(cust("R506", 506, ""));
+		// BlackholeDrStatusCode: the customer's, else the customer's SMSOptionBlackholeDRSuccessRatio, else the channel's, else 10000
+		cm.append(cust("BH2", 491, "Role: blackhole\nBlackholeDrStatusCode: 10300\n")).append(cust("V406", 406, "BlackholeDrStatusCode: 10300\n"));
+		cm.append(cust("R507", 507, "BlackholeDrStatusCode: 10400\n")).append(cust("R508", 508, "")).append(cust("R509", 509, "SMSOptionBlackholeDRSuccessRatio: 100\n"));
+		cm.append(cust("R510", 510, "BlackholePercent: (Percent=100)\nBlackholeDrStatusCode: 10400\n")).append(cust("R511", 511, "BlackholePercent: (Percent=100)\n"));
 		appendCm(cm.toString());
 		// the old sender and keyword routes, in the new rules: before the prefix routes in 86 and 8613 (as the converter writes them)
 		route("R500", 500, "A2PMainRouting: (Priority=30,PhonePrefix=86,Relay=V401);(Priority=31,PhonePrefix=8613,Relay=V402)"
@@ -22,6 +26,8 @@ public class CoreRouteIT extends CoreBizSupport {
 		route("R501", 501, "A2PMainRouting: (Priority=30,PhonePrefix=86,Relay=V401:20,V402:80)");
 		route("R502", 502, "A2PMainRouting: (Priority=30,PhonePrefix=86,Relay=V401)");
 		route("R504", 504, "A2PMainRouting: (Priority=30,PhonePrefix=86,Relay=V401)");
+		for (String r : new String[] {"R507", "R508", "R509"}) route(r, Integer.parseInt(r.substring(1)), "A2PMainRouting: (Priority=30,PhonePrefix=86,Relay=BH2)");
+		for (String r : new String[] {"R510", "R511"}) route(r, Integer.parseInt(r.substring(1)), "A2PMainRouting: (Priority=30,PhonePrefix=86,Relay=V406)");
 		Files_writeDefault();
 		conf("contentTemplate.cfg", "[K1]\nEnglish: your otp .*\n");
 		java.nio.file.Path cfg = java.nio.file.Paths.get(home + "Gmms/GmmsConfig.properties");
@@ -58,8 +64,21 @@ public class CoreRouteIT extends CoreBizSupport {
 			check(o.rssid == -1 && logLine(bh, "[CDR] type=OUT_SUBMIT status=0") != null && logLine(bh, "[CDR] type=OUT_DELI_REP status=10000") != null, "RT-16a route to a Role=blackhole channel: not sent out, CDRs as if sent and delivered: " + o);
 			o = send(504); check(o.routedTo(401), "RT-16b BlackholePercent=100: first MT of a timer window still goes out (number == 1): " + o);
 			o = send(504); check(o.rssid == -1 && o.inCdr == 1, "RT-16c BlackholePercent=100: next MT of the window is not sent out: " + o);
+			o = send(505); check(bhDr(o, 10000, "from default"), "RT-16d neither the customer nor the blackhole channel has BlackholeDrStatusCode: DR 10000: " + o);
+			o = send(507); check(bhDr(o, 10400, "from customer"), "RT-16e customer BlackholeDrStatusCode 10400 beats the channel's 10300: " + o);
+			o = send(508); check(bhDr(o, 10300, "from channel 491"), "RT-16f customer without it: the blackhole channel's 10300: " + o);
+			o = send(509); check(bhDr(o, 10000, "from customer ratio 100"), "RT-16g customer SMSOptionBlackholeDRSuccessRatio 100 beats the channel's code: DELIVERED: " + o);
+			o = send(510); check(o.routedTo(406), "RT-16h BlackholePercent=100, first MT of the window goes out: " + o);
+			o = send(510); check(bhDr(o, 10400, "from customer"), "RT-16h BlackholePercent=100, customer BlackholeDrStatusCode 10400: " + o);
+			o = send(511); check(o.routedTo(406), "RT-16i BlackholePercent=100, first MT of the window goes out: " + o);
+			o = send(511); check(bhDr(o, 10300, "from channel 406"), "RT-16i BlackholePercent=100, customer without it: the routed channel's 10300 (not the BlackholeSsid block): " + o);
 		} catch (Throwable t) { t.printStackTrace(System.out); failures++; }
 		exit();
+	}
+	/** a blackholed MT: not sent out, the DR to the customer has this status and the [BLACKHOLE-DR] line says where it came from */
+	static boolean bhDr(Out o, int status, String from) throws Exception {
+		String l = logLine(o.id, "[BLACKHOLE-DR]");
+		return o.rssid == -1 && o.dr != null && o.dr.getStatusCode() == status && l != null && l.contains(from);
 	}
 	static int count(int rssid, String prefix) throws Exception {
 		int n = 0;

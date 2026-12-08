@@ -4,6 +4,7 @@ import java.lang.reflect.Method;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.HashMap;
+import java.util.LinkedHashMap;
 import java.util.Hashtable;
 import java.util.List;
 import java.util.Map;
@@ -118,7 +119,7 @@ public abstract class A2PCustomerInfo {
 	protected Map<Integer, Integer> priorityPercentMap = new HashMap<Integer, Integer>();
 	
 	protected int priority = 0;
-	protected int blackholeDrStatusCode = 10000;
+	protected Integer blackholeDrStatusCode;   // null: not configured
 	protected int blackholebatchMinNumberForPortalCust = 500;
 	protected int blackholeMinNumberByTimer = 500;
 	protected int blackholeTimerInSec = 60;
@@ -391,7 +392,7 @@ public abstract class A2PCustomerInfo {
     protected List<Integer> smsOptionDRRerouteCode= new ArrayList<Integer>();
 	protected List<Integer> smsOptionSubmitErrorCodesForFakeDR= new ArrayList<Integer>();
 	protected List<String> smsOptionRejectRegions= new ArrayList<String>();
-	protected Map<String, Map<String, String>> smsOptionReplaceContent = new HashMap<String, Map<String,String>>();
+	protected Map<String, Map<String, String>> smsOptionReplaceContent = new LinkedHashMap<String, Map<String,String>>();
 	
 	protected boolean smsOptionOnlySupportDRRetry = false; 
 	protected boolean smsOptionRemoveUdh = false; 
@@ -2165,7 +2166,8 @@ public abstract class A2PCustomerInfo {
             	}
             	log.debug("replacecontent prefix={},value={}",recipitPrefix, replaceContentString);
             	if (replaceContentString != null) {
-            		Map<String, String> contentMap = new HashMap<String, String>();
+            		// the rules in the order written (MessageProcessorThread.replaceContent runs them in this order)
+            		Map<String, String> contentMap = new LinkedHashMap<String, String>();
             		//value=rep:content,rep1:content2
 					String[] replaceContentArray = replaceContentString.split("\\|");
 					if(replaceContentArray!=null && replaceContentArray.length>0){
@@ -2186,7 +2188,13 @@ public abstract class A2PCustomerInfo {
 						}
 					}
 					if (recipitPrefix!=null) {
-						smsOptionReplaceContent.put(recipitPrefix, contentMap);
+						// the same prefix in two groups: one group, the rules of the later group after those of the earlier
+						Map<String, String> group = smsOptionReplaceContent.get(recipitPrefix);
+						if (group == null) {
+							smsOptionReplaceContent.put(recipitPrefix, contentMap);
+						} else {
+							group.putAll(contentMap);
+						}
 					}
 				}            	
         	}
@@ -2476,7 +2484,16 @@ public abstract class A2PCustomerInfo {
         }
         String priorityValue = cfg.getString("Priority", "0");
         priority = convertPriority(priorityValue);
-        blackholeDrStatusCode = cfg.getInt("BlackholeDrStatusCode", 10000);
+        // not configured (null) is not the same as 10000: the channel's value is used then (MessageProcessorThread.setBlackholeDrStatus)
+        blackholeDrStatusCode = null;
+        String bhDrCode = cfg.getString("BlackholeDrStatusCode");
+        if (bhDrCode != null && !bhDrCode.trim().isEmpty()) {
+            try {
+                blackholeDrStatusCode = Integer.valueOf(bhDrCode.trim());
+            } catch (NumberFormatException e) {
+                log.warn("Wrong number format for item BlackholeDrStatusCode, value: {}, not used", bhDrCode);
+            }
+        }
         blackholebatchMinNumberForPortalCust = cfg.getInt("BlackholebatchMinNumberForPortalCust", 0);
         blackholeMinNumberByTimer = cfg.getInt("BlackholeMinNumberByTimer", 0);
         blackholeTimerInSec = cfg.getInt("BlackholeTimerInSec", 60);
@@ -3087,7 +3104,8 @@ public abstract class A2PCustomerInfo {
 		return blackholePercentMap;
 	}
 
-	public int getBlackholeDrStatusCode() {
+	/** null when not configured */
+	public Integer getBlackholeDrStatusCode() {
 		return blackholeDrStatusCode;
 	}
 			

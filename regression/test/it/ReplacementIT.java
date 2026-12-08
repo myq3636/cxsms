@@ -155,6 +155,11 @@ public class ReplacementIT extends CoreContentIT {
 		cm.append(cust("R812", 812, "SMSOptionContentReplacementPolicy: (prefix=all,value=[0-9]{6}:******)\n"));
 		cm.append(cust("R813", 813, "SMSOptionContentReplacementPolicy: (prefix=all,value=LONGWORD:0123456789012345678901234567890123456789)\n"));
 		cm.append(cust("R814", 814, "SMSOptionContentReplacementPolicy: (prefix=all,value=foo:foofoo)\n"));
+		// the rules in the order written (a HashMap runs b1, c1, d1, e1 the other way round); the same prefix twice; \ escapes
+		cm.append(cust("R760", 760, "SMSOptionContentReplacementPolicy: (prefix=all,value=b1:c1|c1:d1|d1:e1|e1:f1)\n"));
+		cm.append(cust("R761", 761, "SMSOptionContentReplacementPolicy: (prefix=all,value=b1:c1|c1:d1);(prefix=all,value=d1:e1|e1:f1)\n"));
+		cm.append(cust("R762", 762, "SMSOptionContentReplacementPolicy: (prefix=86,value=([\\s\\S]{6})(http):\\ CODE http|(.{5})(http):CODE http|credito:CODE|cliente:CODE)\n"));
+		cm.append(cust("R763", 763, "SMSOptionContentReplacementPolicy: (prefix=all,value=foo:\\$5|bar:a\\\\b|qux:\\ Q\\ |end:E\\|zz:zz)\n"));
 		// B: templates
 		for (int c : new int[] { 820, 821, 822, 823, 824, 825, 827, 828, 829 }) cm.append(cust("R" + c, c, ""));
 		cm.append(cust("R826", 826, "SMSOptionTemplateCodeRegex: [A-Z]{2}[0-9]{4}\n"));
@@ -181,6 +186,7 @@ public class ReplacementIT extends CoreContentIT {
 		appendCm(cm.toString());
 
 		for (int c : new int[] { 810, 811, 812 }) route("R" + c, c, "A2PMainRouting: (Priority=30,PhonePrefix=86;852,Relay=V801)");
+		for (int c : new int[] { 760, 761, 762, 763 }) route("R" + c, c, "A2PMainRouting: (Priority=30,PhonePrefix=86,Relay=V801)");
 		route("R813", 813, "A2PMainRouting: (Priority=30,PhonePrefix=86,Relay=V804)");
 		route("R814", 814, "A2PMainRouting: (Priority=30,PhonePrefix=86,Relay=V807)", "A2PBackupRouting: (Priority=30,PhonePrefix=86,Relay=V808)");
 		route("R820", 820, "A2PMainRouting: (Priority=30,PhonePrefix=86,Relay=V801,ReplaceContentByTemplate=T1)");
@@ -331,6 +337,16 @@ public class ReplacementIT extends CoreContentIT {
 				GmmsMessage b1 = out(808, r1.getMsgID(), 1);
 				check(is(b1, "foofoo"), "CR-10b the backup route gets it replaced once, not twice: " + text(b1));
 			}
+			g = sent(msg(760, "S", N15, "b1"), 801);
+			check(is(g, "f1"), "CR-11a rules of a group in the order written: b1 -> c1 -> d1 -> e1 -> f1 (a HashMap gives c1): " + text(g));
+			g = sent(msg(761, "S", N15, "b1"), 801);
+			check(is(g, "f1"), "CR-11b prefix=all in two groups: both, the later group's rules after the earlier's: " + text(g));
+			String mx = "Tu orden de entrega por 650 pesos en saldo quedo validada hoy. Evita que el sistema la cancele: entra ahora mismo y reclamala! https://cutt.ly/OyHPJ6RP";
+			g = sent(msg(762, "S", N15, mx), 801);
+			check(is(g, mx.replace("reclamala! http", "recla CODE http")),
+					"CR-12 \\ CODE http: \\ and a space is a space (the value is trimmed), the 6 characters before http replaced: " + text(g));
+			g = sent(msg(763, "S", N15, "foo bar qux end"), 801);
+			check(is(g, "$5 a\\b  Q  E\\"), "CR-13 \\$5 is $5, \\\\ is \\, \\ and a space at the end of a value kept, a \\ at the end is literal: " + text(g));
 
 			// ================= B. ReplaceContentByTemplate =================
 			g = sent(msg(820, "S", N15, "your otp 1234"), 801);

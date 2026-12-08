@@ -298,11 +298,56 @@ GmmsConfig：`Gmms/GmmsConfig.properties` 末尾加 `BlackholeSsid=490`（和 BH
 
 RT-16b、RT-16c 依赖发送顺序和 60 秒的计时窗口，要连续执行。
 
+**黑洞 DR 的状态码（RT-16d～RT-16i，2026-12-08）**
+
+进黑洞的 MT 回给客户的 DR 状态，按下面的顺序取第一个有的（`MessageProcessorThread.setBlackholeDrStatus`）：
+
+1. 客户写了 `BlackholeDrStatusCode`：用客户的值；
+2. 客户的 `SMSOptionBlackholeDRSuccessRatio` 不为 0：按这个成功率回 DELIVERED 或 UNDELIVERABLE；
+3. 通道写了 `BlackholeDrStatusCode`：用通道的值。通道是 MT 的 rssid：路由到黑洞通道时是黑洞通道；按比例进黑洞时是路由选中的通道，不是 `BlackholeSsid` 的块；
+4. 都没有：10000（DELIVERED）。
+
+“没写”和“写了 10000”不一样：没写才往下找。Core 日志每条有 `[BLACKHOLE-DR] ossid=… rssid=… status=… from …`，`from` 是 `customer`、`customer ratio {比例}`、`channel {ssid}` 或 `default`。
+
+再加的 cm 块：
+
+```
+[BH2]
+CCBSSID: 491
+Role: blackhole
+BlackholeDrStatusCode: 10300
+
+[V406]
+CCBSSID: 406
+BlackholeDrStatusCode: 10300
+
+[R507]  BlackholeDrStatusCode: 10400
+[R508]  （不写）
+[R509]  SMSOptionBlackholeDRSuccessRatio: 100
+[R510]  BlackholePercent: (Percent=100)
+        BlackholeDrStatusCode: 10400
+[R511]  BlackholePercent: (Percent=100)
+```
+
+路由：R507、R508、R509 的 86 → BH2；R510、R511 的 86 → V406。
+
+| ID | 目的 | 客户 | 输入 | 预期 | 依据 |
+|---|---|---|---|---|---|
+| RT-16d | 客户、黑洞通道都没写 | R505（→ BH） | 默认 | 不发出；DR 10000；`from default` | 第 4 步 |
+| RT-16e | 客户的值优先于通道的值 | R507（→ BH2） | 默认 | DR 10400；`from customer` | 第 1 步 |
+| RT-16f | 客户没写，用黑洞通道的 | R508（→ BH2） | 默认 | DR 10300；`from channel 491` | 第 3 步 |
+| RT-16g | 客户的成功率优先于通道的值 | R509（→ BH2） | 默认 | DR 10000（比例 100 一定成功）；`from customer ratio 100` | 第 2 步在第 3 步之前 |
+| RT-16h | 按比例进黑洞，客户写了 | R510（→ V406） | 发 2 条 | 第 1 条发到 V406；第 2 条不发出，DR 10400，`from customer` | 第 1 步；窗口第 1 条不进黑洞 |
+| RT-16i | 按比例进黑洞，客户没写 | R511（→ V406） | 发 2 条 | 第 1 条发到 V406；第 2 条不发出，DR 10300，`from channel 406` | 第 3 步：按比例进黑洞时用路由选中的通道 |
+
+RT-16h、RT-16i 的两条要连续发（60 秒窗口）。
+
 ## 5. 最近一次结果
 
 | 时间 | 环境 | 结果 |
 |---|---|---|
 | 2026-11-26 | 测试服务器全量回归（提交 `79173c7` 的代码） | 21 项全部通过 |
+| 2026-12-08 | 测试服务器，加了 RT-16d～i（黑洞 DR 状态码按客户→客户比例→通道→10000）后单独运行，和 ReplacementIT、FunctionSyncIT 一起；之后全量回归 | 29 项全部通过；全量 2822 项通过、0 失败（25 项已知缺陷，P-02 偶尔通过） |
 
 ## 6. 没有覆盖到的
 

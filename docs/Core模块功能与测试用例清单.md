@@ -193,7 +193,7 @@ SMPP/HTTP 协议、bind 鉴权、入向限流和计费扣费在 Server；真正�
 | RT-13 | P0 | 无路由 | 提交 MT | DB 兜底，写 CDR，回失败 DR 或重试 | 已覆盖 | Batch7IT |
 | RT-14 | P1 | 路由指向已删除通道 | 提交 MT | 按未路由失败（2120） | 已覆盖 | RenameReloadIT |
 | RT-15 | P0 | 路由变更 | `RELOAD_ROUTING` | 只加载改动的文件；单文件错误不影响其他 | 已覆盖 | IncrementalRoutingIT |
-| RT-16 | P1 | `Role=blackhole` 通道；`BlackholePercent=100` | 提交 MT | 进黑洞，不外发，写 CDR 后走延迟 DR；按比例黑洞时，计时窗口内第一条仍外发 | 已覆盖 | CoreRouteIT |
+| RT-16 | P1 | `Role=blackhole` 通道；`BlackholePercent=100`；`BlackholeDrStatusCode`、`SMSOptionBlackholeDRSuccessRatio` 配在客户 / 通道上 | 提交 MT | 进黑洞，不外发，写 CDR 后走延迟 DR；按比例黑洞时，计时窗口内第一条仍外发；DR 状态码按 客户值 → 客户比例 → 通道值 → 10000 取 | 已覆盖 | CoreRouteIT |
 | RT-17 | P2 | `BlackholePercent=30` | 发 1000 条 | 比例接近配置；RMQ 重试的消息不再进黑洞 | 待补 |  |
 | RT-18 | P0 | 供应商 `Role: Vendor`，它的路由指向客户 | 供应商发来 MO（Client 以 Submit 写入 `stream:mt:pending`） | 以 Delivery 写到客户的 Server 流 `stream:dr:pending:{客户}`，打 `[MO-TO-SERVER]`，写 IN_SUBMIT CDR；路由到另一个供应商时仍是 MT；客户发给客户的不是 MO。**2026-11-26 修复**：之前 MO 写进了 `stream:mt:routed:{客户}`，发不出去 | 已覆盖 | CoreMoIT |
 | RT-19 | P0 | 客户已 bind | Server 流里的 MO | 发 deliver_sm（esm_class 0，源地址是手机号，目的地址是客户号码）；客户回 resp 后给 Core 成功的 submit_resp；客户不回或没有 bind 时给失败的 submit_resp | 已覆盖 | ServerMoIT |
