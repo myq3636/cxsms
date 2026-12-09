@@ -3,6 +3,7 @@ package com.liugh.service.impl;
 import java.security.MessageDigest;
 import java.text.SimpleDateFormat;
 import java.util.ArrayList;
+import java.util.Collection;
 import java.util.Arrays;
 import java.util.Collections;
 import java.util.Date;
@@ -26,6 +27,7 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
+import org.springframework.core.env.Environment;
 import org.springframework.stereotype.Service;
 
 import com.alibaba.fastjson.JSON;
@@ -91,6 +93,19 @@ public class RoutingV2ServiceImpl implements IRoutingV2Service {
     private static final Set<String> publishing = Collections.newSetFromMap(new ConcurrentHashMap<String, Boolean>());
     private final ExecutorService poller = Executors.newCachedThreadPool();
 
+    // ---- several gateways (docs/Portal路由页面多网关设计.md) ----
+    /** this instance's gateway: its customer_info.site; "" with one gateway (routing.v2.gateways not set) */
+    private String gateway = "";
+    /** customer_info.site of this gateway's customers; null: every customer (one gateway) */
+    private String site;
+    private String gatewayName = "";
+    /** the instances of the gateways, in the order of routing.v2.gateways; empty: one gateway, this instance does the work */
+    private final Map<String, RoutingV2ServiceImpl> gateways = new LinkedHashMap<String, RoutingV2ServiceImpl>();
+    @Autowired(required = false)
+    private Environment env;
+    @Value("${upload.routing.dst.dir:}")
+    private String uploadDir;
+
     // ---- 文件、客户、通道、国家 ----
 
     static boolean numbersFile(String file) {
@@ -115,9 +130,21 @@ public class RoutingV2ServiceImpl implements IRoutingV2Service {
         return (numbersFile(file) ? "number/" : "") + file + "_routingInfo.cfg";
     }
 
-    private List<CustomerInfo> allCustomers() {
+    private List<CustomerInfo> everyCustomer() {
         List<CustomerInfo> l = customerMapper.selectCustomerList();
         return l == null ? new ArrayList<CustomerInfo>() : l;
+    }
+
+    /** this gateway's customers (site), and the channels of this gateway or of none; one gateway: all (docs/Portal路由页面多网关设计.md 2.2) */
+    private List<CustomerInfo> allCustomers() {
+        List<CustomerInfo> all = everyCustomer();
+        if (site == null) return all;
+        List<CustomerInfo> out = new ArrayList<CustomerInfo>();
+        for (CustomerInfo c : all) {
+            String s = c.getSite() == null ? "" : c.getSite().trim();
+            if (site.equalsIgnoreCase(s) || "vendor".equals(c.getRole()) && s.isEmpty()) out.add(c);
+        }
+        return out;
     }
 
     /** 文件的客户 ssid；默认路由文件 0；找不到客户 -1 */
@@ -153,7 +180,7 @@ public class RoutingV2ServiceImpl implements IRoutingV2Service {
 
     private Map<Integer, String> namesBySsid() {
         Map<Integer, String> out = new HashMap<Integer, String>();
-        for (CustomerInfo c : allCustomers()) {
+        for (CustomerInfo c : everyCustomer()) {   // ssids are not per gateway
             try {
                 out.put(Integer.parseInt(c.getSsid().trim()), c.getCustomerName());
             } catch (Exception e) {
@@ -280,9 +307,18 @@ public class RoutingV2ServiceImpl implements IRoutingV2Service {
     // ---- 列表 ----
 
     @Override
-    public Map<String, Object> files() {
+    public Map<String, Object> files(String gw) {
+        RoutingV2ServiceImpl w = on(gw);
+        Map<String, Object> out = w.listFiles();
+        out.put("gateway", w.gateway);
+        out.put("gateways", gatewayList());
+        out.put("unassigned", unassigned());
+        return out;
+    }
+
+    private Map<String, Object> listFiles() {
         Map<String, Map<String, Object>> pending = new HashMap<String, Map<String, Object>>();
-        List<Map<String, Object>> rows = ruleMapper.files();
+        List<Map<String, Object>> rows = ruleMapper.files(gateway);
         if (rows != null) {
             for (Map<String, Object> r : rows) pending.put(String.valueOf(r.get("fileName")), r);
         }
@@ -319,7 +355,7 @@ public class RoutingV2ServiceImpl implements IRoutingV2Service {
     }
 
     private List<RoutingRule> rowsOf(String file) {
-        List<RoutingRule> l = ruleMapper.selectList(new EntityWrapper<RoutingRule>().eq("file_name", file));
+        List<RoutingRule> l = ruleMapper.selectList(new EntityWrapper<RoutingRule>().eq("gateway", gateway).eq("file_name", file));
         return l == null ? new ArrayList<RoutingRule>() : l;
     }
 
@@ -333,7 +369,9 @@ public class RoutingV2ServiceImpl implements IRoutingV2Service {
     }
 
     @Override
-    public Map<String, Object> rules(String file, Map<String, String> filters) throws Exception {
+    public Map<String, Object> rules(String gw, String file, Map<String, String> filters) throws Exception {
+        RoutingV2ServiceImpl w = on(gw);
+        if (w != this) return w.rules(gw, file, filters);
         List<RoutingRule> rules = rowsOf(file);
         Map<String, CountryInfo> countries = countries();
         Map<String, Integer> channels = channels();
@@ -384,7 +422,7 @@ public class RoutingV2ServiceImpl implements IRoutingV2Service {
             } else {
                 // 这个客户的号码路由在号码页面（5.4）
                 String num = file + RoutingText.NUMBER_FILE_SUFFIX;
-                res.put("numberRules", ruleMapper.selectCount(new EntityWrapper<RoutingRule>().eq("file_name", num).ne("status", 3)));
+                res.put("numberRules", ruleMapper.selectCount(new EntityWrapper<RoutingRule>().eq("gateway", gateway).eq("file_name", num).ne("status", 3)));
                 res.put("numberTotal", ruleMapper.countNumbersOfFile(num));
             }
         }
@@ -582,6 +620,8 @@ public class RoutingV2ServiceImpl implements IRoutingV2Service {
 
     @Override
     public Map<String, Object> save(AdminInfo admin, JSONObject o) throws Exception {
+        RoutingV2ServiceImpl w = o.getIntValue("id") > 0 ? onRule(o.getIntValue("id")) : on(o.getString("gw"));
+        if (w != this) return w.save(admin, o);
         Map<String, Object> res = new LinkedHashMap<String, Object>();
         List<String> errors = new ArrayList<String>(), warnings = new ArrayList<String>();
         res.put("errors", errors);
@@ -620,6 +660,7 @@ public class RoutingV2ServiceImpl implements IRoutingV2Service {
         if (!errors.isEmpty()) {
             return res;
         }
+        r.setGateway(gateway);
         r.setFileName(file);
         r.setOssid(ossid);
         r.setUpdatedBy(admin.getUsername());
@@ -643,6 +684,8 @@ public class RoutingV2ServiceImpl implements IRoutingV2Service {
 
     @Override
     public String delete(AdminInfo admin, int id, Long updatedAt) {
+        RoutingV2ServiceImpl w = onRule(id);
+        if (w != this) return w.delete(admin, id, updatedAt);
         RoutingRule r = ruleMapper.selectById(id);
         if (r == null) return "规则不存在";
         if (updatedAt != null && !sameTime(r.getUpdatedAt(), updatedAt)) return changedMeanwhile(r);
@@ -663,6 +706,8 @@ public class RoutingV2ServiceImpl implements IRoutingV2Service {
 
     @Override
     public String revert(AdminInfo admin, int id, Long updatedAt) {
+        RoutingV2ServiceImpl w = onRule(id);
+        if (w != this) return w.revert(admin, id, updatedAt);
         RoutingRule r = ruleMapper.selectById(id);
         if (r == null) return "规则不存在";
         if (updatedAt != null && !sameTime(r.getUpdatedAt(), updatedAt)) return changedMeanwhile(r);
@@ -687,7 +732,7 @@ public class RoutingV2ServiceImpl implements IRoutingV2Service {
 
     /** the last publish whose file stayed on the gateway: a failed one was put back (restore), docs/Portal新版路由页面优化.md 1 */
     private RoutingPublish lastPublish(String file) {
-        List<RoutingPublish> l = publishMapper.selectList(new EntityWrapper<RoutingPublish>().eq("file_name", file).ne("result", "failed")
+        List<RoutingPublish> l = publishMapper.selectList(new EntityWrapper<RoutingPublish>().eq("gateway", gateway).eq("file_name", file).ne("result", "failed")
                 .orderBy("id", false).last("LIMIT 1"));
         return l == null || l.isEmpty() ? null : l.get(0);
     }
@@ -781,7 +826,9 @@ public class RoutingV2ServiceImpl implements IRoutingV2Service {
     }
 
     @Override
-    public Map<String, Object> preview(AdminInfo admin, String file) throws Exception {
+    public Map<String, Object> preview(AdminInfo admin, String gw, String file) throws Exception {
+        RoutingV2ServiceImpl w = on(gw);
+        if (w != this) return w.preview(admin, gw, file);
         Map<String, Object> res = new LinkedHashMap<String, Object>();
         List<RoutingRule> all = rowsOf(file);
         List<RoutingRule> live = new ArrayList<RoutingRule>();
@@ -847,19 +894,22 @@ public class RoutingV2ServiceImpl implements IRoutingV2Service {
     }
 
     @Override
-    public Map<String, Object> publish(final AdminInfo admin, final String file, String baseMd5, boolean force) throws Exception {
+    public Map<String, Object> publish(final AdminInfo admin, String gw, final String file, String baseMd5, boolean force) throws Exception {
+        RoutingV2ServiceImpl w = on(gw);
+        if (w != this) return w.publish(admin, gw, file, baseMd5, force);
         Map<String, Object> res = new LinkedHashMap<String, Object>();
         if (!GatewayFiles.safeName(file)) {
             res.put("error", "文件名不对：" + file);
             return res;
         }
-        if (!publishing.add(file)) {
+        final String lock = gateway + "|" + file;   // the same file name on two gateways is two files
+        if (!publishing.add(lock)) {
             res.put("error", "这个文件正在发布，等它结束再发布");
             return res;
         }
         boolean started = false;
         try {
-            Map<String, Object> p = preview(admin, file);
+            Map<String, Object> p = preview(admin, gateway, file);
             @SuppressWarnings("unchecked")
             List<String> problems = (List<String>) p.get("problems");
             if (!problems.isEmpty()) {
@@ -902,7 +952,14 @@ public class RoutingV2ServiceImpl implements IRoutingV2Service {
             if (Boolean.TRUE.equals(p.get("mainHasNumbers"))) {
                 detail.add(stripNumbersFromMain(admin, customerOf(file), ts, undo));
             }
+            // the cost alerts: all in this publish's detail; to DingTalk (@all) only those the last publish of this file did
+            // not have, not the same ones on every publish (docs/Portal新版路由页面优化.md 5)
+            @SuppressWarnings("unchecked")
+            List<String> alerts = (List<String>) p.get("costAlerts");
+            List<String> fresh = freshAlerts(file, alerts);
+            for (String a : alerts) detail.add(ALERT + a);
             RoutingPublish row = new RoutingPublish();
+            row.setGateway(gateway);
             row.setFileName(file);
             row.setOssid(ossidOf(file));
             row.setFileText(text);
@@ -920,9 +977,10 @@ public class RoutingV2ServiceImpl implements IRoutingV2Service {
             final Map<String, Map<String, String>> before = new HashMap<String, Map<String, String>>();
             for (String core : cores()) before.put(core, loadState(core));
             reload();
-            @SuppressWarnings("unchecked")
-            List<String> alerts = (List<String>) p.get("costAlerts");
-            for (String a : alerts) dingding(a);
+            if (!fresh.isEmpty()) {
+                dingding("路由发布 " + file + "（" + admin.getUsername() + "）成本高于报价：\n" + String.join("\n", fresh)
+                        + (fresh.size() < alerts.size() ? "\n（另有 " + (alerts.size() - fresh.size()) + " 条上次发布时已告警）" : ""));
+            }
             final int id = row.getId();
             final String stamp = ts;
             poller.execute(new Runnable() {
@@ -932,7 +990,7 @@ public class RoutingV2ServiceImpl implements IRoutingV2Service {
                     } catch (Exception e) {
                         log.error("routing v2: publish {} of {} not confirmed", id, file, e);
                     } finally {
-                        publishing.remove(file);
+                        publishing.remove(lock);
                     }
                 }
             });
@@ -940,7 +998,7 @@ public class RoutingV2ServiceImpl implements IRoutingV2Service {
             res.put("id", id);
             return res;
         } finally {
-            if (!started) publishing.remove(file);
+            if (!started) publishing.remove(lock);
         }
     }
 
@@ -959,6 +1017,7 @@ public class RoutingV2ServiceImpl implements IRoutingV2Service {
             if (lastPublish(customer) != null) {
                 // 客户文件由这里管：记一次发布，下次不会当成手工修改
                 RoutingPublish row = new RoutingPublish();
+                row.setGateway(gateway);
                 row.setFileName(customer);
                 row.setOssid(ossidOf(customer));
                 row.setFileText(text);
@@ -1133,7 +1192,9 @@ public class RoutingV2ServiceImpl implements IRoutingV2Service {
     }
 
     @Override
-    public Map<String, Object> importFromGateway(AdminInfo admin, String file, boolean confirm) throws Exception {
+    public Map<String, Object> importFromGateway(AdminInfo admin, String gw, String file, boolean confirm) throws Exception {
+        RoutingV2ServiceImpl w = on(gw);
+        if (w != this) return w.importFromGateway(admin, gw, file, confirm);
         Map<String, Object> res = new LinkedHashMap<String, Object>();
         List<String> notes = new ArrayList<String>();
         Map<String, String> lines = importSource(file, notes);
@@ -1165,9 +1226,10 @@ public class RoutingV2ServiceImpl implements IRoutingV2Service {
             return res;
         }
         for (RoutingRule old : rowsOf(file)) ruleMapper.deleteAllNumbers(old.getId());
-        ruleMapper.delete(new EntityWrapper<RoutingRule>().eq("file_name", file));
+        ruleMapper.delete(new EntityWrapper<RoutingRule>().eq("gateway", gateway).eq("file_name", file));
         for (RoutingRule r : parsed) {
             r.setId(null);
+            r.setGateway(gateway);
             r.setFileName(file);
             r.setOssid(ossid);
             r.setStatus(RoutingRule.ADDED);
@@ -1188,9 +1250,11 @@ public class RoutingV2ServiceImpl implements IRoutingV2Service {
     }
 
     @Override
-    public List<Map<String, Object>> history(String file) {
+    public List<Map<String, Object>> history(String gw, String file) {
+        RoutingV2ServiceImpl w = on(gw);
+        if (w != this) return w.history(gw, file);
         List<Map<String, Object>> out = new ArrayList<Map<String, Object>>();
-        List<RoutingPublish> rows = publishMapper.selectList(new EntityWrapper<RoutingPublish>().eq("file_name", file).orderBy("id", false).last("LIMIT 200"));
+        List<RoutingPublish> rows = publishMapper.selectList(new EntityWrapper<RoutingPublish>().eq("gateway", gateway).eq("file_name", file).orderBy("id", false).last("LIMIT 200"));
         if (rows == null) return out;
         for (RoutingPublish r : rows) {
             Map<String, Object> m = new LinkedHashMap<String, Object>();
@@ -1221,6 +1285,8 @@ public class RoutingV2ServiceImpl implements IRoutingV2Service {
     public String rollback(AdminInfo admin, int publishId) {
         RoutingPublish row = publishMapper.selectById(publishId);
         if (row == null) return "发布记录不存在";
+        RoutingV2ServiceImpl w = on(row.getGateway());
+        if (w != this) return w.rollback(admin, publishId);
         List<String> notes = new ArrayList<String>();
         List<RoutingRule> parsed = RoutingText.parseText(row.getFileText(), numbersFile(row.getFileName()), notes);
         Map<String, Object> res = replaceRules(admin, row.getFileName(), parsed, notes, true, new LinkedHashMap<String, Object>());
@@ -1230,7 +1296,9 @@ public class RoutingV2ServiceImpl implements IRoutingV2Service {
     // ---- 通道反查 ----
 
     @Override
-    public Map<String, Object> channel(String name) {
+    public Map<String, Object> channel(String gw, String name) {
+        RoutingV2ServiceImpl w = on(gw);
+        if (w != this) return w.channel(gw, name);
         Map<String, Object> out = new LinkedHashMap<String, Object>();
         for (String kind : new String[] { "routing", "routingNumber" }) {
             String v = version(kind);
@@ -1241,7 +1309,9 @@ public class RoutingV2ServiceImpl implements IRoutingV2Service {
     }
 
     @Override
-    public Object channelRoutes(String name, String customer) {
+    public Object channelRoutes(String gw, String name, String customer) {
+        RoutingV2ServiceImpl w = on(gw);
+        if (w != this) return w.channelRoutes(gw, name, customer);
         String kind = numbersFile(customer) ? "routingNumber" : "routing";
         String v = version(kind);
         String json = v == null ? null : redis.hget("config:file:" + kind + ":" + v + ":channelRoutes", name + "|" + customer);
@@ -1257,6 +1327,8 @@ public class RoutingV2ServiceImpl implements IRoutingV2Service {
 
     @Override
     public Map<String, Object> numbers(int ruleId, String q, int page, int size, boolean onlyInactive) throws Exception {
+        RoutingV2ServiceImpl w = onRule(ruleId);
+        if (w != this) return w.numbers(ruleId, q, page, size, onlyInactive);
         Map<String, Object> res = new LinkedHashMap<String, Object>();
         RoutingRule r = numberRule(ruleId);
         if (r == null) return res;
@@ -1326,6 +1398,8 @@ public class RoutingV2ServiceImpl implements IRoutingV2Service {
 
     @Override
     public Map<String, Object> uploadNumbers(AdminInfo admin, int ruleId, String mode, String text, boolean confirm) {
+        RoutingV2ServiceImpl w = onRule(ruleId);
+        if (w != this) return w.uploadNumbers(admin, ruleId, mode, text, confirm);
         Map<String, Object> res = new LinkedHashMap<String, Object>();
         List<String> errors = new ArrayList<String>();
         res.put("errors", errors);
@@ -1390,11 +1464,25 @@ public class RoutingV2ServiceImpl implements IRoutingV2Service {
     // ---- showRoutingCompare（9.1）----
 
     @Override
-    public Map<String, Object> compare(int ssid, String file, boolean numbers) throws Exception {
+    public Map<String, Object> compare(int ssid, String file, boolean numbers, String gw) throws Exception {
+        if (!gateways.isEmpty() && (gw == null || gw.trim().isEmpty())) {
+            // no gateway given (the callers of before): the customer's gateway; a default file: the first gateway having it
+            if (file == null || file.isEmpty()) return onSite(siteOf(ssid)).compare(ssid, file, numbers, null);
+            Map<String, Object> first = null;
+            for (RoutingV2ServiceImpl g : gateways.values()) {
+                Map<String, Object> r = g.compare(ssid, file, numbers, null);
+                if (r.get("rules") instanceof List && !((List<?>) r.get("rules")).isEmpty()) return r;
+                if (first == null) first = r;
+            }
+            return first;
+        }
+        RoutingV2ServiceImpl w = on(gw);
+        if (w != this) return w.compare(ssid, file, numbers, gw);
         Map<Integer, String> names = namesBySsid();
         String customer = file != null && !file.isEmpty() ? file : names.get(ssid);
         Map<String, Object> res = new LinkedHashMap<String, Object>();
         res.put("ossid", ssid);
+        if (!gateway.isEmpty()) res.put("gateway", gateway);
         res.put("customer", customer);
         if (customer == null) return res;
         if (!defaultFile(customer)) {
@@ -1544,5 +1632,138 @@ public class RoutingV2ServiceImpl implements IRoutingV2Service {
         return "这条规则在你打开之后被 " + (r.getUpdatedBy() == null ? "别人" : r.getUpdatedBy()) + " 改过（"
                 + (r.getUpdatedAt() == null ? "" : new SimpleDateFormat("yyyy-MM-dd HH:mm:ss").format(r.getUpdatedAt()))
                 + "）：这次操作没有执行，刷新后再改";
+    }
+
+    static final String ALERT = "成本告警：";
+
+    /** the alerts the last publish of this file did not have (any result: they were sent then), docs/Portal新版路由页面优化.md 5 */
+    private List<String> freshAlerts(String file, List<String> alerts) {
+        List<RoutingPublish> l = publishMapper.selectList(new EntityWrapper<RoutingPublish>().eq("gateway", gateway).eq("file_name", file).orderBy("id", false).last("LIMIT 1"));
+        Set<String> before = new HashSet<String>(alertsIn(l == null || l.isEmpty() ? null : l.get(0).getDetail()));
+        List<String> out = new ArrayList<String>();
+        for (String a : alerts) {
+            if (!before.contains(a)) out.add(a);
+        }
+        return out;
+    }
+
+    /** the cost alerts a publish's detail lists */
+    static List<String> alertsIn(String detail) {
+        List<String> out = new ArrayList<String>();
+        if (detail == null) return out;
+        for (String line : detail.split("\n")) {
+            if (line.startsWith(ALERT)) out.add(line.substring(ALERT.length()));
+        }
+        return out;
+    }
+
+    // ---- the gateways (docs/Portal路由页面多网关设计.md) ----
+
+    /** routing.v2.gateways: one instance per gateway; not set: one gateway, this instance */
+    @PostConstruct
+    public void initGateways() {
+        String list = env == null ? "" : env.getProperty("routing.v2.gateways", "").trim();
+        for (String part : list.split(",")) {
+            String key = part.trim();
+            if (key.isEmpty()) continue;
+            String p = "routing.v2.gateway." + key + ".";
+            String which = env.getProperty(p + "redis", "").trim();
+            GatewayRedis r = "primary".equalsIgnoreCase(which) || "secondary".equalsIgnoreCase(which) ? redis.using(which)
+                    : GatewayRedis.connect(need(p + "redis.host"), Integer.parseInt(env.getProperty(p + "redis.port", "6379").trim()),
+                            env.getProperty(p + "redis.password", ""), Integer.parseInt(env.getProperty(p + "redis.database", "0").trim()));
+            GatewayFiles f = GatewayFiles.of(need(p + "upload.hosts"), env.getProperty(p + "upload.passwords", ""),
+                    env.getProperty(p + "upload.dst-dir", uploadDir));
+            gateways.put(key, forGateway(key, env.getProperty(p + "name", key), r, f, env.getProperty(p + "reload.hosts", reloadHosts)));
+        }
+        if (!gateways.isEmpty()) log.info("routing v2: gateways {}", gateways.keySet());
+        try {
+            int blank = ruleMapper.selectCount(new EntityWrapper<RoutingRule>().eq("gateway", ""));
+            if (!gateways.isEmpty() && blank > 0) {
+                log.warn("routing v2: {} rule(s) have no gateway (from before routing.v2.gateways): see db/2026-12-10-routing-v2-gateway.sql step 2", blank);
+            }
+        } catch (Exception e) {
+            log.error("routing v2: no column gateway, run db/2026-12-10-routing-v2-gateway.sql first: {}", e.toString());
+        }
+    }
+
+    private String need(String key) {
+        String v = env.getProperty(key, "").trim();
+        if (v.isEmpty()) throw new IllegalStateException(key + " is not set (routing.v2.gateways, docs/Portal路由页面多网关设计.md 2.1)");
+        return v;
+    }
+
+    /** the instance doing the work of one gateway: this one's mappers and settings, that gateway's Redis and machines */
+    RoutingV2ServiceImpl forGateway(String key, String name, GatewayRedis r, GatewayFiles f, String reload) {
+        RoutingV2ServiceImpl w = new RoutingV2ServiceImpl();
+        w.ruleMapper = ruleMapper;
+        w.publishMapper = publishMapper;
+        w.customerMapper = customerMapper;
+        w.countryMapper = countryMapper;
+        w.unitPriceService = unitPriceService;
+        w.reloadMode = reloadMode;
+        w.dingdingUrl = dingdingUrl;
+        w.reloadHosts = reload == null ? "" : reload;
+        w.redis = r;
+        w.files = f;
+        w.gateway = key;
+        w.site = key;
+        w.gatewayName = name;
+        return w;
+    }
+
+    /** the instance of this gateway: one gateway, this; blank, the first one */
+    RoutingV2ServiceImpl on(String gw) {
+        if (gateways.isEmpty()) return this;
+        if (gw == null || gw.trim().isEmpty()) return gateways.values().iterator().next();
+        RoutingV2ServiceImpl w = gateways.get(gw.trim());
+        if (w == null) throw new IllegalArgumentException("没有这个网关：" + gw);
+        return w;
+    }
+
+    /** the instance of the gateway a rule is on */
+    private RoutingV2ServiceImpl onRule(int id) {
+        if (gateways.isEmpty()) return this;
+        RoutingRule r = ruleMapper.selectById(id);
+        return r == null ? this : on(r.getGateway());
+    }
+
+    /** the gateway of a customer_info.site (not case sensitive); none: the first */
+    private RoutingV2ServiceImpl onSite(String s) {
+        for (Map.Entry<String, RoutingV2ServiceImpl> e : gateways.entrySet()) {
+            if (s != null && e.getKey().equalsIgnoreCase(s.trim())) return e.getValue();
+        }
+        return on(null);
+    }
+
+    private String siteOf(int ssid) {
+        for (CustomerInfo c : everyCustomer()) {
+            if (String.valueOf(ssid).equals(c.getSsid() == null ? null : c.getSsid().trim()) && !"vendor".equals(c.getRole())) return c.getSite();
+        }
+        return null;
+    }
+
+    private List<Map<String, Object>> gatewayList() {
+        List<Map<String, Object>> out = new ArrayList<Map<String, Object>>();
+        Collection<RoutingV2ServiceImpl> all = gateways.isEmpty() ? Collections.singletonList(this) : gateways.values();
+        for (RoutingV2ServiceImpl g : all) {
+            Map<String, Object> m = new LinkedHashMap<String, Object>();
+            m.put("key", g.gateway);
+            m.put("name", g.gatewayName);
+            out.add(m);
+        }
+        return out;
+    }
+
+    /** customers on no gateway: their site is empty or not in routing.v2.gateways (docs/Portal路由页面多网关设计.md 2.4) */
+    private List<String> unassigned() {
+        List<String> out = new ArrayList<String>();
+        if (gateways.isEmpty()) return out;
+        Set<String> keys = new HashSet<String>();
+        for (String k : gateways.keySet()) keys.add(k.toLowerCase(Locale.ROOT));
+        for (CustomerInfo c : everyCustomer()) {
+            String s = c.getSite() == null ? "" : c.getSite().trim().toLowerCase(Locale.ROOT);
+            if (!"vendor".equals(c.getRole()) && !keys.contains(s)) out.add(c.getCustomerName() + (s.isEmpty() ? "" : "（" + c.getSite().trim() + "）"));
+        }
+        return out;
     }
 }

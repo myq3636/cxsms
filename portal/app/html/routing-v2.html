@@ -49,6 +49,8 @@
             <div class="layui-tab-content">
                 <div class="layui-tab-item layui-show">
                     <form class="layui-form x-so" style="padding-top:10px">
+                        <div class="layui-inline" id="gwBox" style="display:none"><label class="layui-form-label">网关</label>
+                            <div class="layui-input-inline" style="width:160px"><select id="gateway" lay-filter="gateway"></select></div></div>
                         <div class="layui-inline"><label class="layui-form-label">文件</label>
                             <div class="layui-input-inline" style="width:260px"><select id="file" lay-filter="file" lay-search=""></select></div></div>
                         <div class="layui-inline"><label class="layui-form-label">国家</label>
@@ -69,6 +71,7 @@
                             <button type="button" class="layui-btn layui-btn-primary rv2-edit-only" id="syncUnit">同步价格</button>
                         </div>
                     </form>
+                    <div id="unassigned" style="color:#FFB800;margin:4px 0"></div>
                     <div class="rv2-bar" id="bar">选择文件后查询</div>
                     <table class="layui-table">
                         <thead><tr><th>#</th><th>层 / 级</th><th>国家</th><th>分组</th><th>优先级</th><th>条件</th><th>通道（ssid）</th><th>客户价</th><th>通道价</th><th>模板</th><th>状态</th><th>操作</th></tr></thead>

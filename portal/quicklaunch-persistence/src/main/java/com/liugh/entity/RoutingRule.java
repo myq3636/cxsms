@@ -18,6 +18,8 @@ public class RoutingRule extends Model<RoutingRule> {
 
     @TableId(value="id",type=IdType.AUTO)
     private Integer id;
+    /** 网关：customer_info.site；只有一套网关时为空（docs/Portal路由页面多网关设计.md） */
+    private String gateway;
     /** 文件名去掉 _routingInfo.cfg：客户名、{业务类型}_default，或号码文件 {客户}_num */
     @TableField("file_name")
     private String fileName;
@@ -70,6 +72,14 @@ public class RoutingRule extends Model<RoutingRule> {
 
     public void setId(Integer id) {
         this.id = id;
+    }
+
+    public String getGateway() {
+        return gateway;
+    }
+
+    public void setGateway(String gateway) {
+        this.gateway = gateway;
     }
 
     public String getFileName() {

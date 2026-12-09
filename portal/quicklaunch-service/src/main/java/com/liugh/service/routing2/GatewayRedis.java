@@ -12,7 +12,9 @@ import java.util.Set;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.beans.factory.annotation.Value;
+import org.springframework.data.redis.connection.jedis.JedisConnectionFactory;
 import org.springframework.data.redis.core.RedisTemplate;
+import org.springframework.data.redis.serializer.StringRedisSerializer;
 import org.springframework.stereotype.Component;
 
 /**
@@ -32,6 +34,37 @@ public class GatewayRedis {
 
     @Value("${routing.v2.redis:primary}")
     private String which;
+
+    /** one more gateway on Portal's primary or secondary connection (docs/Portal路由页面多网关设计.md 2.1) */
+    public GatewayRedis using(String which) {
+        GatewayRedis g = new GatewayRedis();
+        g.primary = primary;
+        g.secondary = secondary;
+        g.which = which;
+        return g;
+    }
+
+    /** one more gateway on its own state Redis (docs/Portal路由页面多网关设计.md 2.1) */
+    public static GatewayRedis connect(String host, int port, String password, int database) {
+        JedisConnectionFactory factory = new JedisConnectionFactory();
+        factory.setHostName(host);
+        factory.setPort(port);
+        if (password != null && !password.isEmpty()) factory.setPassword(password);
+        factory.setDatabase(database);
+        factory.afterPropertiesSet();
+        RedisTemplate<String, Object> template = new RedisTemplate<String, Object>();
+        template.setConnectionFactory(factory);
+        StringRedisSerializer s = new StringRedisSerializer();
+        template.setKeySerializer(s);
+        template.setValueSerializer(s);
+        template.setHashKeySerializer(s);
+        template.setHashValueSerializer(s);
+        template.afterPropertiesSet();
+        GatewayRedis g = new GatewayRedis();
+        g.primary = template;
+        g.which = "primary";
+        return g;
+    }
 
     private RedisTemplate<String, Object> t() {
         return "secondary".equalsIgnoreCase(which) ? secondary : primary;

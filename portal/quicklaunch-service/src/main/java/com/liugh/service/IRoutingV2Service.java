@@ -13,10 +13,11 @@ import com.liugh.entity.AdminInfo;
 public interface IRoutingV2Service {
 
     /** 文件列表：客户（含号码文件的待发布数）、默认路由文件 */
-    Map<String, Object> files();
+    /** gw: the gateway, customer_info.site; "" with one gateway, blank: the first (docs/Portal路由页面多网关设计.md 2.5) */
+    Map<String, Object> files(String gw);
 
     /** 一个文件的规则、每条的生效状态、各 Core 的加载结果；filters：country（sn）、layer、level、channel、sender、number */
-    Map<String, Object> rules(String file, Map<String, String> filters) throws Exception;
+    Map<String, Object> rules(String gw, String file, Map<String, String> filters) throws Exception;
 
     /** 新增或修改：返回 errors（不为空时没有保存）、warnings、id */
     Map<String, Object> save(AdminInfo admin, JSONObject rule) throws Exception;
@@ -27,21 +28,21 @@ public interface IRoutingV2Service {
     String revert(AdminInfo admin, int id, Long updatedAt);
 
     /** 生成的文件、和网关在用内容的差异、成本告警、手工修改检查、不能发布的问题 */
-    Map<String, Object> preview(AdminInfo admin, String file) throws Exception;
+    Map<String, Object> preview(AdminInfo admin, String gw, String file) throws Exception;
 
     /** 返回 id（发布记录）或 error；force：确认覆盖网关上被手工改过（或未导入过）的文件 */
-    Map<String, Object> publish(AdminInfo admin, String file, String baseMd5, boolean force) throws Exception;
+    Map<String, Object> publish(AdminInfo admin, String gw, String file, String baseMd5, boolean force) throws Exception;
 
     Map<String, Object> publishStatus(int id);
 
     /** confirm=false：转换预览；true：用网关在用的内容替换这个文件的全部规则（待发布） */
-    Map<String, Object> importFromGateway(AdminInfo admin, String file, boolean confirm) throws Exception;
+    Map<String, Object> importFromGateway(AdminInfo admin, String gw, String file, boolean confirm) throws Exception;
 
-    Map<String, Object> channel(String name);
+    Map<String, Object> channel(String gw, String name);
 
-    Object channelRoutes(String name, String customer);
+    Object channelRoutes(String gw, String name, String customer);
 
-    List<Map<String, Object>> history(String file);
+    List<Map<String, Object>> history(String gw, String file);
 
     Map<String, Object> historyText(int id);
 
@@ -56,5 +57,6 @@ public interface IRoutingV2Service {
     Map<String, Object> uploadNumbers(AdminInfo admin, int ruleId, String mode, String text, boolean confirm);
 
     /** /routing/showRoutingCompare 的新格式（9.1）：网关在用的规则 */
-    Map<String, Object> compare(int ssid, String file, boolean numbers) throws Exception;
+    /** gw: blank, the customer's gateway (ssid), or the first gateway having file */
+    Map<String, Object> compare(int ssid, String file, boolean numbers, String gw) throws Exception;
 }

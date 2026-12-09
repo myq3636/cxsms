@@ -371,10 +371,11 @@ public class AdminController {
     public ResponseModel showRoutingCompare(                                     
                                      @RequestParam(name = "ssid", defaultValue = "", required = true) int ssid,
                                      @RequestParam(name = "file", required = false) String file,
-                                     @RequestParam(name = "numbers", defaultValue = "false") boolean numbers) throws Exception{
+                                     @RequestParam(name = "numbers", defaultValue = "false") boolean numbers,
+                                     @RequestParam(name = "gateway", required = false) String gateway) throws Exception{
         
     	// 新格式（docs/Portal新版路由页面设计.md 9.1）：网关在用的规则
-        return ResponseHelper.buildSuccessfulResponseModel(routingV2Service.compare(ssid, file, numbers));
+        return ResponseHelper.buildSuccessfulResponseModel(routingV2Service.compare(ssid, file, numbers, gateway));   // gateway: docs/Portal路由页面多网关设计.md 2.5
     }
     
     @GetMapping("/routing/syncUnitPrice")

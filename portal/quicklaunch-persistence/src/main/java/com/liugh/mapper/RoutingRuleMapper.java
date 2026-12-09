@@ -42,5 +42,6 @@ public interface RoutingRuleMapper extends BaseMapper<RoutingRule> {
     int countNumbersOfFile(@Param("fileName") String fileName);
 
     /** 有规则的文件：file_name, ossid, 待发布条数 */
-    List<Map<String, Object>> files();
+    /** gateway: docs/Portal路由页面多网关设计.md 2.3 */
+    List<Map<String, Object>> files(@Param("gateway") String gateway);
 }

@@ -3,7 +3,7 @@
  * routing-v2.js（规则页面）和 number-routing-v2.js（号码路由页面）都用它。
  */
 var RV2 = (function () {
-    var base = { customers: [], dc: [], countries: [], prices: [], byCode: {}, dcByName: {} };
+    var base = { customers: [], dc: [], countries: [], prices: [], byCode: {}, dcByName: {}, priceIdx: {}, priceSnIdx: {} };
 
     function api(method, path, data, ok, fail) {
         var opt = {
@@ -24,6 +24,12 @@ var RV2 = (function () {
                 if (fail) fail('请求失败'); else layer.alert('请求失败', { icon: 2 });
             }
         };
+        // 当前网关（docs/Portal路由页面多网关设计.md 2.6）：每个请求都带上，调用的地方不用管
+        if (RV2.gw && (!data || data.gw === undefined)) {
+            var withGw = { gw: RV2.gw };
+            for (var k in data) if (data.hasOwnProperty(k)) withGw[k] = data[k];
+            data = withGw;
+        }
         if (method === 'GET') {
             opt.data = data;
         } else {
@@ -59,15 +65,26 @@ var RV2 = (function () {
             }
             one();
         });
-        get('/api/v1/admin/unit/showprice?ssid=0', function (d) { base.prices = d || []; one(); });
+        get('/api/v1/admin/unit/showprice?ssid=0', function (d) {
+            base.prices = d || [];
+            // 按 通道/客户 + 国家 建索引，不再每个单价格子扫一遍整张表（docs/Portal新版路由页面优化.md 10）；同一键取第一条，和原来的查找一样
+            for (var i = 0; i < base.prices.length; i++) {
+                var p = base.prices[i], k1 = p.ssid + '|' + p.countryCode, k2 = p.ssid + '|' + p.sn;
+                if (!(k1 in base.priceIdx)) base.priceIdx[k1] = p.unitPrice;
+                if (!(k2 in base.priceSnIdx)) base.priceSnIdx[k2] = p.unitPrice;
+            }
+            one();
+        });
     }
 
     function price(ssid, cc) {
-        for (var i = 0; i < base.prices.length; i++) {
-            var p = base.prices[i];
-            if (String(p.ssid) === String(ssid) && String(p.countryCode) === String(cc)) return p.unitPrice;
-        }
-        return '';
+        var v = base.priceIdx[ssid + '|' + cc];
+        return v === undefined ? '' : v;
+    }
+    /** 按国家简称（US、CA） */
+    function priceBySn(ssid, sn) {
+        var v = base.priceSnIdx[ssid + '|' + sn];
+        return v === undefined ? '-' : v;
     }
 
     function countryName(cc) {
@@ -207,6 +224,7 @@ var RV2 = (function () {
                 h += '<p style="color:#FF5722;margin-top:8px">导入后要先改正这些才能发布：</p>';
                 for (var j = 0; j < p.problems.length; j++) h += '<div style="color:#FF5722">· ' + esc(p.problems[j]) + '</div>';
             }
+            if (p.rules.length > 300) h += '<p style="color:#FFB800;margin-top:8px">下面只列出前 300 条，共 ' + p.rules.length + ' 条，确认导入的是全部（docs/Portal新版路由页面优化.md 7）。</p>';
             h += '<table class="layui-table" style="margin-top:8px"><tr><th>配置</th><th>分组 / 号码</th><th>优先级</th><th>通道</th><th>条件</th></tr>';
             for (var k = 0; k < Math.min(p.rules.length, 300); k++) {
                 var r = p.rules[k];
@@ -275,19 +293,55 @@ var RV2 = (function () {
                 $('#rv2ChOut .rv2ChRoutes').on('click', function () {
                     var c = $(this).data('c');
                     api('GET', '/channel/routes', { name: d.value, customer: c }, function (routes) {
-                        layer.open({ type: 1, title: c + ' 使用 ' + d.value, area: ['800px', '500px'],
-                            content: '<pre style="padding:10px;white-space:pre-wrap;word-break:break-all">' + esc(JSON.stringify(routes, null, 2)) + '</pre>' });
+                        layer.open({ type: 1, title: c + ' 使用 ' + d.value, area: ['900px', '500px'], content: routesTable(routes) });
                     });
                 });
             });
         });
     }
 
-        /** 列表里这条规则的修改时间：删除、撤销时带上，别人改过就不执行（docs/Portal新版路由页面优化.md 3） */
+            /**
+     * 通道反查的明细（网关的 channelRoutes：每条规则一个对象，type 是配置名，其余是规则的属性）画成表格，原来是 JSON 原文（docs/Portal新版路由页面优化.md 6）
+     */
+    function routesTable(routes) {
+        if (!routes || !routes.length) return '<p style="padding:15px">网关上没有这个通道的规则（可能刚发布还没加载）</p>';
+        var MAIN = ['type', 'PhonePrefix', 'Opid', 'Number', 'Priority', 'Relay'];
+        var h = '<div style="padding:10px"><p>' + routes.length + ' 条规则</p><table class="layui-table"><tr><th>配置</th><th>号段 / 运营商</th><th>优先级</th><th>通道</th><th>其他条件</th></tr>';
+        for (var i = 0; i < routes.length; i++) {
+            var r = routes[i], group = r.PhonePrefix || r.Opid || '', rest = [];
+            if (r.Number) group = (group ? group + '；' : '') + String(r.Number).split(/[;,]/).length + ' 个号码';
+            for (var k in r) if (r.hasOwnProperty(k) && MAIN.indexOf(k) < 0) rest.push(k + '=' + r[k]);
+            h += '<tr><td>' + esc(r.type) + '</td><td style="word-break:break-all">' + esc(group.length > 120 ? group.substring(0, 120) + '…' : group) + '</td><td>' +
+                esc(r.Priority || '') + '</td><td style="word-break:break-all">' + esc(r.Relay || '') + '</td><td style="word-break:break-all">' + esc(rest.join('；')) + '</td></tr>';
+        }
+        return h + '</table></div>';
+    }
+        /**
+     * “网关”下拉框（docs/Portal路由页面多网关设计.md 2.6）：有多套网关时显示，选中 /files 用的那套；换网关时 RV2.gw 跟着换，再调 changed。
+     * 没有分到网关的客户写在 #unassigned。
+     */
+    function gatewayBox(f, changed) {
+        RV2.gw = f.gateway || '';
+        var list = f.gateways || [];
+        if (list.length > 1) {
+            var $s = $('#gateway').empty();
+            for (var i = 0; i < list.length; i++) {
+                $s.append('<option value="' + esc(list[i].key) + '"' + (list[i].key === RV2.gw ? ' selected' : '') + '>' + esc(list[i].name || list[i].key) +
+                    (list[i].name && list[i].name !== list[i].key ? '（' + esc(list[i].key) + '）' : '') + '</option>');
+            }
+            $('#gwBox').show();
+            layui.form.on('select(gateway)', function (d) { RV2.gw = d.value; changed(); });
+        }
+        var u = f.unassigned || [];
+        $('#unassigned').text(u.length ? u.length + ' 个客户没有分到网关（customer_info.site 为空或不在 routing.v2.gateways 里），不能在这里编辑：' +
+            u.slice(0, 20).join('、') + (u.length > 20 ? ' …' : '') : '');
+    }
+    /** 列表里这条规则的修改时间：删除、撤销时带上，别人改过就不执行（docs/Portal新版路由页面优化.md 3） */
     function updatedAtOf(rows, id) {
         for (var i = 0; i < rows.length; i++) if (String(rows[i].id) === String(id)) return rows[i].updatedAt;
         return undefined;
     }
-    return { base: base, api: api, updatedAtOf: updatedAtOf, loadBase: loadBase, price: price, countryName: countryName, esc: esc, statusColor: statusColor,
+    return { gw: decodeURIComponent((/[?&]gw=([^&]*)/.exec(location.search) || [])[1] || ''), gatewayBox: gatewayBox,
+        base: base, api: api, updatedAtOf: updatedAtOf, loadBase: loadBase, price: price, priceBySn: priceBySn, countryName: countryName, esc: esc, statusColor: statusColor,
         coreLine: coreLine, publishFlow: publishFlow, importFlow: importFlow, historyTab: historyTab, channelTab: channelTab };
 })();

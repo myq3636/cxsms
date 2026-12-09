@@ -105,3 +105,22 @@ callback.source-header=
 # the sites whose pages may call Portal (CORS): scheme://host[:port], comma separated; "*" every site;
 # empty: no site (the pages are on Portal's own address) (docs/Portal安全与性能改造说明.md S8)
 cors.allowed-origins=
+
+# ---- the routing page with several gateways (docs/Portal路由页面多网关设计.md) ----
+# Not set: one gateway, routing.v2.redis / upload.routing.* / reload.routing.hosts as before. Set: the gateways are the
+# values of customer_info.site; each needs its state Redis and the machines its routing files are written to.
+#routing.v2.gateways=POP1,POP2
+#routing.v2.gateway.POP1.name=新加坡
+#routing.v2.gateway.POP1.redis.host=<填写>
+#routing.v2.gateway.POP1.redis.port=6379
+#routing.v2.gateway.POP1.redis.password=<填写>
+#routing.v2.gateway.POP1.redis.database=0
+# (or #routing.v2.gateway.POP1.redis=primary: Portal's spring.redis.primary.* connection; secondary likewise)
+#routing.v2.gateway.POP1.upload.hosts=<填写>
+#routing.v2.gateway.POP1.upload.passwords=<填写>
+#routing.v2.gateway.POP1.upload.dst-dir=/usr/local/a2p/conf/routing
+#routing.v2.gateway.POP1.reload.hosts=
+#routing.v2.gateway.POP2.name=香港
+#routing.v2.gateway.POP2.redis.host=<填写>
+#routing.v2.gateway.POP2.upload.hosts=<填写>
+#routing.v2.gateway.POP2.upload.passwords=<填写>

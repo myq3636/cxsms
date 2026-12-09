@@ -4,6 +4,7 @@ import java.util.HashMap;
 import java.util.Map;
 
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.web.bind.annotation.ExceptionHandler;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
@@ -36,6 +37,12 @@ public class RoutingV2Controller {
         return admin != null && admin.getRole() != null && admin.getRole() == Constant.RoleType.ADMIN;
     }
 
+    /** a gateway that is not configured ("没有这个网关：X"): its message to the page, here only (docs/Portal路由页面多网关设计.md 2.5) */
+    @ExceptionHandler(IllegalArgumentException.class)
+    public ResponseModel<String> badGateway(IllegalArgumentException e) {
+        return ResponseHelper.validationFailure(e.getMessage());
+    }
+
     private static <T> ResponseModel<T> denied() {
         return ResponseHelper.validationFailure("只有管理员（role=1）可以修改和发布路由");
     }
@@ -45,8 +52,8 @@ public class RoutingV2Controller {
     }
 
     @GetMapping("/files")
-    public ResponseModel files(@CurrentUser AdminInfo admin) {
-        Map<String, Object> m = service.files();
+    public ResponseModel files(@CurrentUser AdminInfo admin, @RequestParam(name = "gw", defaultValue = "") String gw) {
+        Map<String, Object> m = service.files(gw);
         m.put("canEdit", canEdit(admin));
         return ResponseHelper.buildSuccessfulResponseModel(m);
     }
@@ -55,8 +62,8 @@ public class RoutingV2Controller {
     public ResponseModel rules(@CurrentUser AdminInfo admin, @RequestParam("file") String file,
             @RequestParam(name = "country", required = false) String country, @RequestParam(name = "layer", required = false) String layer,
             @RequestParam(name = "level", required = false) String level, @RequestParam(name = "channel", required = false) String channel,
-            @RequestParam(name = "sender", required = false) String sender, @RequestParam(name = "number", required = false) String number)
-            throws Exception {
+            @RequestParam(name = "sender", required = false) String sender, @RequestParam(name = "number", required = false) String number,
+            @RequestParam(name = "gw", defaultValue = "") String gw) throws Exception {
         Map<String, String> f = new HashMap<String, String>();
         f.put("country", country);
         f.put("layer", layer);
@@ -64,7 +71,7 @@ public class RoutingV2Controller {
         f.put("channel", channel);
         f.put("sender", sender);
         f.put("number", number);
-        Map<String, Object> m = service.rules(file, f);
+        Map<String, Object> m = service.rules(gw, file, f);
         m.put("canEdit", canEdit(admin));
         return ResponseHelper.buildSuccessfulResponseModel(m);
     }
@@ -93,16 +100,17 @@ public class RoutingV2Controller {
     }
 
     @GetMapping("/preview")
-    public ResponseModel preview(@CurrentUser AdminInfo admin, @RequestParam("file") String file) throws Exception {
+    public ResponseModel preview(@CurrentUser AdminInfo admin, @RequestParam("file") String file, @RequestParam(name = "gw", defaultValue = "") String gw)
+            throws Exception {
         if (!canEdit(admin)) return denied();
-        return ResponseHelper.buildSuccessfulResponseModel(service.preview(admin, file));
+        return ResponseHelper.buildSuccessfulResponseModel(service.preview(admin, gw, file));
     }
 
     @PostMapping("/publish")
     @Log(action = "发布路由文件", modelName = "新版路由", description = "生成路由文件、上传、reload")
     public ResponseModel publish(@CurrentUser AdminInfo admin, @RequestBody JSONObject req) throws Exception {
         if (!canEdit(admin)) return denied();
-        return ResponseHelper.buildSuccessfulResponseModel(service.publish(admin, req.getString("file"), req.getString("baseMd5"),
+        return ResponseHelper.buildSuccessfulResponseModel(service.publish(admin, req.getString("gw"), req.getString("file"), req.getString("baseMd5"),
                 req.getBooleanValue("force")));
     }
 
@@ -115,22 +123,23 @@ public class RoutingV2Controller {
     @Log(action = "从网关导入路由", modelName = "新版路由", description = "用网关在用的内容替换规则")
     public ResponseModel importFromGateway(@CurrentUser AdminInfo admin, @RequestBody JSONObject req) throws Exception {
         if (!canEdit(admin)) return denied();
-        return ResponseHelper.buildSuccessfulResponseModel(service.importFromGateway(admin, req.getString("file"), req.getBooleanValue("confirm")));
+        return ResponseHelper.buildSuccessfulResponseModel(service.importFromGateway(admin, req.getString("gw"), req.getString("file"), req.getBooleanValue("confirm")));
     }
 
     @GetMapping("/channel")
-    public ResponseModel channel(@RequestParam("name") String name) {
-        return ResponseHelper.buildSuccessfulResponseModel(service.channel(name));
+    public ResponseModel channel(@RequestParam("name") String name, @RequestParam(name = "gw", defaultValue = "") String gw) {
+        return ResponseHelper.buildSuccessfulResponseModel(service.channel(gw, name));
     }
 
     @GetMapping("/channel/routes")
-    public ResponseModel channelRoutes(@RequestParam("name") String name, @RequestParam("customer") String customer) {
-        return ResponseHelper.buildSuccessfulResponseModel(service.channelRoutes(name, customer));
+    public ResponseModel channelRoutes(@RequestParam("name") String name, @RequestParam("customer") String customer,
+            @RequestParam(name = "gw", defaultValue = "") String gw) {
+        return ResponseHelper.buildSuccessfulResponseModel(service.channelRoutes(gw, name, customer));
     }
 
     @GetMapping("/history")
-    public ResponseModel history(@RequestParam("file") String file) {
-        return ResponseHelper.buildSuccessfulResponseModel(service.history(file));
+    public ResponseModel history(@RequestParam("file") String file, @RequestParam(name = "gw", defaultValue = "") String gw) {
+        return ResponseHelper.buildSuccessfulResponseModel(service.history(gw, file));
     }
 
     @GetMapping("/history/text")

@@ -35,6 +35,15 @@ public class GatewayFiles {
     @Value("${upload.routing.dst.dir}")
     private String dir;
 
+    /** one more gateway's machines (upload.hosts / passwords / dst-dir of routing.v2.gateway.X, docs/Portal路由页面多网关设计.md 2.1) */
+    public static GatewayFiles of(String hosts, String passwords, String dir) {
+        GatewayFiles f = new GatewayFiles();
+        f.hosts = hosts;
+        f.passwords = passwords == null ? "" : passwords;
+        f.dir = dir;
+        return f;
+    }
+
     /** 文件名只允许这些字符（拼进 shell 命令） */
     public static boolean safeName(String name) {
         return name != null && name.matches("[A-Za-z0-9_.\\-]+") && !name.contains("..");

@@ -314,20 +314,20 @@ public class RoutingPreviewServer {
             case "unit/showprice": json(ex, prices); return;
             case "routing/syncUnitPrice": json(ex, null); return;
             case "routing/showRoutingCompare":
-                json(ex, service.compare(Integer.parseInt(q.getOrDefault("ssid", "0")), q.get("file"), "true".equals(q.get("numbers"))));
+                json(ex, service.compare(Integer.parseInt(q.getOrDefault("ssid", "0")), q.get("file"), "true".equals(q.get("numbers")), q.get("gateway")));
                 return;
-            case "routing2/files": r = controller.files(user); break;
-            case "routing2/rules": r = controller.rules(user, q.get("file"), q.get("country"), q.get("layer"), q.get("level"), q.get("channel"), q.get("sender"), q.get("number")); break;
+            case "routing2/files": r = controller.files(user, q.getOrDefault("gw", "")); break;
+            case "routing2/rules": r = controller.rules(user, q.get("file"), q.get("country"), q.get("layer"), q.get("level"), q.get("channel"), q.get("sender"), q.get("number"), q.getOrDefault("gw", "")); break;
             case "routing2/rule/save": r = controller.save(user, body); break;
             case "routing2/rule/delete": r = controller.delete(user, body); break;
             case "routing2/rule/revert": r = controller.revert(user, body); break;
-            case "routing2/preview": r = controller.preview(user, q.get("file")); break;
+            case "routing2/preview": r = controller.preview(user, q.get("file"), q.getOrDefault("gw", "")); break;
             case "routing2/publish": r = controller.publish(user, body); break;
             case "routing2/publish/status": r = controller.publishStatus(Integer.parseInt(q.get("id"))); break;
             case "routing2/import": r = controller.importFromGateway(user, body); break;
-            case "routing2/channel": r = controller.channel(q.get("name")); break;
-            case "routing2/channel/routes": r = controller.channelRoutes(q.get("name"), q.get("customer")); break;
-            case "routing2/history": r = controller.history(q.get("file")); break;
+            case "routing2/channel": r = controller.channel(q.get("name"), q.getOrDefault("gw", "")); break;
+            case "routing2/channel/routes": r = controller.channelRoutes(q.get("name"), q.get("customer"), q.getOrDefault("gw", "")); break;
+            case "routing2/history": r = controller.history(q.get("file"), q.getOrDefault("gw", "")); break;
             case "routing2/history/text": r = controller.historyText(Integer.parseInt(q.get("id"))); break;
             case "routing2/rollback": r = controller.rollback(user, body); break;
             case "routing2/number/numbers":

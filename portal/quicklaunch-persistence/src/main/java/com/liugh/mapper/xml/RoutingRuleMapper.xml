@@ -56,6 +56,6 @@
 
     <select id="files" resultType="java.util.HashMap">
         SELECT file_name AS fileName, MAX(ossid) AS ossid, SUM(CASE WHEN status &lt;&gt; 0 THEN 1 ELSE 0 END) AS pending
-        FROM routing_rule GROUP BY file_name
+        FROM routing_rule WHERE gateway = #{gateway} GROUP BY file_name
     </select>
 </mapper>

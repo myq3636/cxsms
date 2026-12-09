@@ -3,6 +3,7 @@
 
 CREATE TABLE IF NOT EXISTS routing_rule (
   id                   INT AUTO_INCREMENT PRIMARY KEY,
+  gateway              VARCHAR(32)   NOT NULL DEFAULT '' COMMENT '网关：customer_info.site；只有一套网关时为空（2026-12-10，docs/Portal路由页面多网关设计.md）',
   file_name            VARCHAR(64)   NOT NULL COMMENT '文件名去掉 _routingInfo.cfg：客户名、{业务类型}_default，或号码文件 {客户}_num',
   ossid                INT           NOT NULL COMMENT '客户 ssid；默认路由文件为 0',
   layer                VARCHAR(8)    NOT NULL COMMENT 'sec / number / op / main',
@@ -23,6 +24,7 @@ CREATE TABLE IF NOT EXISTS routing_rule (
   updated_by           VARCHAR(64)   NULL,
   updated_at           DATETIME      NULL,
   KEY idx_file (file_name),
+  KEY idx_gateway_file (gateway, file_name),
   KEY idx_ossid (ossid)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
 
@@ -37,6 +39,7 @@ CREATE TABLE IF NOT EXISTS routing_rule_number (
 
 CREATE TABLE IF NOT EXISTS routing_publish (
   id            INT AUTO_INCREMENT PRIMARY KEY,
+  gateway       VARCHAR(32) NOT NULL DEFAULT '' COMMENT '网关：customer_info.site；只有一套网关时为空（2026-12-10）',
   file_name     VARCHAR(64) NOT NULL,
   ossid         INT         NOT NULL,
   file_text     MEDIUMTEXT  NOT NULL COMMENT '这次发布的完整文件',
@@ -46,5 +49,6 @@ CREATE TABLE IF NOT EXISTS routing_publish (
   detail        TEXT        NULL     COMMENT '每个 Core 的加载结果、失败原因、覆盖手工修改的确认',
   published_by  VARCHAR(64) NULL,
   published_at  DATETIME    NULL,
-  KEY idx_file (file_name, published_at)
+  KEY idx_file (file_name, published_at),
+  KEY idx_gateway_file (gateway, file_name, published_at)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;

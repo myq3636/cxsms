@@ -15,20 +15,51 @@ layui.use(['layer', 'form', 'laypage', 'element'], function () {
         RV2.api('GET', '/files', {}, function (f) {
             canEdit = f.canEdit;
             if (!canEdit) $('.rv2-edit-only').hide();
-            $('#customer').append('<option value=""></option>');
-            for (var k = 0; k < f.customers.length; k++) {
-                var c = f.customers[k];
-                $('#customer').append('<option value="' + RV2.esc(c.file) + '"' + (preset && decodeURIComponent(preset) === c.file ? ' selected' : '') + '>' +
-                    RV2.esc(c.file) + ' (' + c.ssid + ')' + (c.numberPending > 0 ? ' · ' + c.numberPending + ' 条待发布' : '') + '</option>');
-            }
-            form.render();
+            // 换网关：清空当前客户，取那套网关的客户（docs/Portal路由页面多网关设计.md 2.6）
+            RV2.gatewayBox(f, function () {
+                customer = null;
+                preset = null;
+                rows = [];
+                $('#rows').html('');
+                $('#bar').html('');
+                RV2.api('GET', '/files', {}, fillCustomers);
+            });
+            fillCustomers(f);
             if (preset) { customer = decodeURIComponent(preset); load(); }
         });
     });
 
     form.on('select(customer)', function (d) { customer = d.value || null; load(); });
+
+    function fillCustomers(f) {
+        $('#customer').empty().append('<option value=""></option>');
+        for (var k = 0; k < f.customers.length; k++) {
+            var c = f.customers[k];
+            $('#customer').append('<option value="' + RV2.esc(c.file) + '"' + (preset && decodeURIComponent(preset) === c.file ? ' selected' : '') + '>' +
+                RV2.esc(customerText(c)) + '</option>');
+        }
+        form.render();
+    }
+
+    function customerText(c) {
+        return c.file + ' (' + c.ssid + ')' + (c.numberPending > 0 ? ' · ' + c.numberPending + ' 条待发布' : '');
+    }
+
+    /** 下拉框里的“N 条待发布”在改动之后重新取，docs/Portal新版路由页面优化.md 9 */
+    function changed() {
+        load();
+        RV2.api('GET', '/files', {}, function (f) {
+            var t = {};
+            for (var k = 0; k < f.customers.length; k++) t[f.customers[k].file] = customerText(f.customers[k]);
+            $('#customer option').each(function () {
+                var v = $(this).val();
+                if (v && t[v] !== undefined) $(this).text(t[v]);
+            });
+            form.render('select');
+        }, function () { });
+    }
     form.on('submit(search)', function () { load(); return false; });
-    element.on('tab(rv2Tabs)', function (d) { if (d.index === 1 && customer) RV2.historyTab(file(), $('#historyTab'), canEdit, load); });
+    element.on('tab(rv2Tabs)', function (d) { if (d.index === 1 && customer) RV2.historyTab(file(), $('#historyTab'), canEdit, changed); });
 
     function load() {
         if (!customer) return;
@@ -123,25 +154,25 @@ layui.use(['layer', 'form', 'laypage', 'element'], function () {
     $('#rows').on('click', '.del', function () {
         var id = $(this).data('id');
         layer.confirm('删除这条规则（连同它的号码）？发布后才从网关上去掉。', function (idx) {
-            RV2.api('POST', '/rule/delete', { id: id, updatedAt: RV2.updatedAtOf(rows, id) }, function () { layer.close(idx); load(); });
+            RV2.api('POST', '/rule/delete', { id: id, updatedAt: RV2.updatedAtOf(rows, id) }, function () { layer.close(idx); changed(); });
         });
     });
     $('#rows').on('click', '.revert', function () {
         var id = $(this).data('id');
-        RV2.api('POST', '/rule/revert', { id: id, updatedAt: RV2.updatedAtOf(rows, id) }, function (d, res) { layer.msg(res.message || '已撤销'); load(); });
+        RV2.api('POST', '/rule/revert', { id: id, updatedAt: RV2.updatedAtOf(rows, id) }, function (d, res) { layer.msg(res.message || '已撤销'); changed(); });
     });
     $('#import').on('click', function () {
         if (!customer) { layer.msg('先选客户'); return; }
-        RV2.importFlow(file(), load);
+        RV2.importFlow(file(), changed);
     });
     $('#publish').on('click', function () {
         if (!customer) { layer.msg('先选客户'); return; }
-        RV2.publishFlow(file(), load);
+        RV2.publishFlow(file(), changed);
     });
 
     function openEdit(id) {
-        x_admin_show(id ? '修改号码规则' : '新增号码规则', './number-routing-v2-edit.html?file=' + encodeURIComponent(file()) + '&id=' + id, 760, 700);
+        x_admin_show(id ? '修改号码规则' : '新增号码规则', './number-routing-v2-edit.html?gw=' + encodeURIComponent(RV2.gw) + '&file=' + encodeURIComponent(file()) + '&id=' + id, 760, 700);
     }
 
-    window.RV2Page = { reload: load };
+    window.RV2Page = { reload: changed };
 });

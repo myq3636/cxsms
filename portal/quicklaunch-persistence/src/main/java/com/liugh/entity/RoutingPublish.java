@@ -17,6 +17,8 @@ public class RoutingPublish extends Model<RoutingPublish> {
 
     @TableId(value="id",type=IdType.AUTO)
     private Integer id;
+    /** 网关：customer_info.site；只有一套网关时为空（docs/Portal路由页面多网关设计.md） */
+    private String gateway;
     @TableField("file_name")
     private String fileName;
     private Integer ossid;
@@ -43,6 +45,14 @@ public class RoutingPublish extends Model<RoutingPublish> {
 
     public void setId(Integer id) {
         this.id = id;
+    }
+
+    public String getGateway() {
+        return gateway;
+    }
+
+    public void setGateway(String gateway) {
+        this.gateway = gateway;
     }
 
     public String getFileName() {

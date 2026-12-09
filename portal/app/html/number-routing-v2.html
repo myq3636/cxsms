@@ -45,6 +45,8 @@
             <div class="layui-tab-content">
                 <div class="layui-tab-item layui-show">
                     <form class="layui-form x-so" style="padding-top:10px">
+                        <div class="layui-inline" id="gwBox" style="display:none"><label class="layui-form-label">网关</label>
+                            <div class="layui-input-inline" style="width:160px"><select id="gateway" lay-filter="gateway"></select></div></div>
                         <div class="layui-inline"><label class="layui-form-label">客户</label>
                             <div class="layui-input-inline" style="width:260px"><select id="customer" lay-filter="customer" lay-search=""></select></div></div>
                         <div class="layui-inline"><label class="layui-form-label">号码</label>
@@ -58,6 +60,7 @@
                             <button type="button" class="layui-btn layui-btn-danger rv2-edit-only" id="publish">预览并发布</button>
                         </div>
                     </form>
+                    <div id="unassigned" style="color:#FFB800;margin:4px 0"></div>
                     <div class="rv2-bar" id="bar">选择客户后查询。号码路由写在单独的号码文件 conf/routing/number/{客户}_num_routingInfo.cfg，有号码文件时客户文件里的 A2PNumberRouting 不生效。</div>
                     <table class="layui-table">
                         <thead><tr><th>#</th><th>国家</th><th>号码</th><th>优先级</th><th>条件</th><th>通道（ssid）</th><th>通道价</th><th>模板</th><th>状态</th><th>操作</th></tr></thead>
