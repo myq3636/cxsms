@@ -29,6 +29,7 @@ class AgentDaemon implements SmartLifecycle {
     private PositionStore store;
     private Engine engine;
     private Sender sender;
+    private HostSampler hostSampler;
     private volatile boolean running;
 
     AgentDaemon(AgentProperties p, ObjectMapper om, AgentStatus status, GwMetricsAgentApplication.AgentInfo info) {
@@ -50,6 +51,10 @@ class AgentDaemon implements SmartLifecycle {
             sender = new Sender(p, outbox, client, engine, store, status, om, info.host(), info.version());
             engine.start();
             sender.start();
+            if (p.getHostStats().isEnabled()) {
+                hostSampler = new HostSampler(p.getHostStats(), outbox, om, info.host());
+                hostSampler.start();
+            }
             running = true;
             log.info("gw-metrics-agent {} started: host {}, logs {}, rolled {}, Portal {}", info.version(), info.host(),
                     p.getLogDir(), p.getRolled().getDir(), p.getPortal().getUrl());
@@ -63,6 +68,9 @@ class AgentDaemon implements SmartLifecycle {
     public void stop() {
         if (!running) {
             return;
+        }
+        if (hostSampler != null) {
+            hostSampler.stop();
         }
         engine.stop();
         boolean drained = sender.drain(Duration.ofSeconds(10));

@@ -11,3 +11,8 @@ agent:
 #   dir: /usr/local/a2p/log/previous
 # alert:
 #   include: ""               # no alerts collected
+  host-stats:                 # the machine's own window (module "host"): CPU, load, memory, disks, Redis memory
+#   disks: /,/mnt
+    redis:
+      instances: state_8386=10.0.0.1:8386,submit_8387=10.0.0.1:8387,report_8388=10.0.0.1:8388   # [name=]host:port
+      password-properties: /usr/local/a2p/Gmms/GmmsConfig.properties                           # Redis_password

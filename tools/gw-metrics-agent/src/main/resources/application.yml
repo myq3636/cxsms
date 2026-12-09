@@ -35,6 +35,15 @@ agent:
   read:
     backfill-mbps: 20
   lag-warn: 5d
+  host-stats:
+    enabled: true
+    interval: 30s
+    disks: /,/mnt
+    redis:
+      instances:
+      password-properties:
+      password-key: Redis_password
+      timeout: 2s
 
 spring:
   main:

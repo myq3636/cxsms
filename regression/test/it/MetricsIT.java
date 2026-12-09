@@ -130,6 +130,19 @@ public class MetricsIT extends ItSupport {
 			long dbAlerts = al.stream().filter(l -> l.contains("db_pool_waiting") && l.contains("itds")).count();
 			check(dbAlerts == 1, "MU-07 DB pool waiting 5 > Metrics.Alert.DbPoolWaiting 1: one alert in two windows (repeat after 300 s): " + al);
 			check(!al.isEmpty() && json(al.get(0)) != null && json(al.get(0)).getDoubleValue("value") == 5.0, "MU-07b the alert line is JSON");
+			// ---- JVM heap, GC (per window) and process CPU of this process ----
+			System.gc();
+			MetricsReporter.getInstance().reportNow();
+			JSONObject jg = new JSONObject();
+			for (String l : lines(log, "[METRICS-GAUGE]")) { JSONObject o = json(l); if (o != null && o.getJSONObject("gauge") != null) jg.putAll(o.getJSONObject("gauge")); }
+			String heapUsed = MetricsNames.gauge("jvm.heap", "used_mb"), heapMax = MetricsNames.gauge("jvm.heap", "max_mb"), heapPct = MetricsNames.gauge("jvm.heap", "used_pct");
+			check(jg.getLongValue(heapUsed) > 0 && jg.getLongValue(heapMax) >= jg.getLongValue(heapUsed)
+					&& jg.containsKey(heapPct) && jg.getLongValue(heapPct) >= 0 && jg.getLongValue(heapPct) <= 100,
+					"MU-09a jvm.heap used_mb, max_mb, used_pct: " + jg.get(heapUsed) + " " + jg.get(heapMax) + " " + jg.get(heapPct));
+			check(jg.getLongValue(MetricsNames.gauge("jvm.gc", "count")) >= 1 && jg.containsKey(MetricsNames.gauge("jvm.gc", "time_ms")),
+					"MU-09b jvm.gc count, time_ms of the window: System.gc() in it counted: " + jg.get(MetricsNames.gauge("jvm.gc", "count")));
+			check(jg.containsKey(MetricsNames.gauge("jvm.cpu", "process_pct")) && jg.getLongValue(MetricsNames.gauge("jvm.cpu", "process_pct")) <= 100,
+					"MU-09c jvm.cpu.process_pct 0-100: " + jg.get(MetricsNames.gauge("jvm.cpu", "process_pct")));
 			MetricsReporter.getInstance().configureOutput("kv", false, new MetricsReporter.Alerts(0, 0, 0, 0, 300));
 			MetricsReporter.getInstance().reportNow();
 			List<String> kv = lines(log, "[METRICS-GAUGE] module=");

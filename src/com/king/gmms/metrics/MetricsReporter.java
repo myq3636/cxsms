@@ -1,6 +1,10 @@
 package com.king.gmms.metrics;
 
+import java.lang.management.GarbageCollectorMXBean;
 import java.lang.management.ManagementFactory;
+import java.lang.management.MemoryMXBean;
+import java.lang.management.MemoryUsage;
+import java.lang.management.OperatingSystemMXBean;
 import java.lang.management.ThreadMXBean;
 import java.util.ArrayList;
 import java.util.HashMap;
@@ -45,6 +49,11 @@ public class MetricsReporter {
 
     private final MetricsCollector collector = MetricsCollector.getInstance();
     private final ThreadMXBean threadMXBean = ManagementFactory.getThreadMXBean();
+    private final MemoryMXBean memoryMXBean = ManagementFactory.getMemoryMXBean();
+    private final OperatingSystemMXBean osMXBean = ManagementFactory.getOperatingSystemMXBean();
+    /** GC count and time of all collectors at the previous report, for the per window values (-1: none yet) */
+    private long previousGcCount = -1;
+    private long previousGcTimeMs = -1;
     private ScheduledExecutorService scheduler;
     private volatile boolean running = false;
     private volatile String logLevel = "INFO";
@@ -245,6 +254,7 @@ public class MetricsReporter {
     private synchronized void report() {
         long now = System.currentTimeMillis();
         updateJvmThreadGauges();
+        updateJvmGauges();
         Map<String, Long> currentCounters = collector.snapshotCounters();
         Map<String, Long> currentGauges = collector.snapshotGauges();
         Map<String, MetricsCollector.TimerSnapshot> currentTimers = collector.snapshotTimers();
@@ -527,6 +537,37 @@ public class MetricsReporter {
         collector.setGauge(MetricsNames.gauge("jvm.thread", "daemon_count"), threadMXBean.getDaemonThreadCount());
         collector.setGauge(MetricsNames.gauge("jvm.thread", "peak_count"), threadMXBean.getPeakThreadCount());
         collector.setGauge(MetricsNames.gauge("jvm.thread", "total_started"), threadMXBean.getTotalStartedThreadCount());
+    }
+
+    /**
+     * jvm.heap.used_mb / max_mb / used_pct (of -Xmx), jvm.gc.count / time_ms (all collectors, in this window, 0 in the
+     * first), jvm.cpu.process_pct (the module's CPU of the whole machine, 0-100; not reported where the JVM cannot tell)
+     */
+    private void updateJvmGauges() {
+        MemoryUsage heap = memoryMXBean.getHeapMemoryUsage();
+        long usedMb = heap.getUsed() / (1024 * 1024);
+        long max = heap.getMax() > 0 ? heap.getMax() : heap.getCommitted();
+        collector.setGauge(MetricsNames.gauge("jvm.heap", "used_mb"), usedMb);
+        collector.setGauge(MetricsNames.gauge("jvm.heap", "max_mb"), max / (1024 * 1024));
+        collector.setGauge(MetricsNames.gauge("jvm.heap", "used_pct"), max > 0 ? Math.round(heap.getUsed() * 100.0 / max) : 0);
+
+        long count = 0;
+        long timeMs = 0;
+        for (GarbageCollectorMXBean gc : ManagementFactory.getGarbageCollectorMXBeans()) {
+            count += Math.max(0, gc.getCollectionCount());
+            timeMs += Math.max(0, gc.getCollectionTime());
+        }
+        collector.setGauge(MetricsNames.gauge("jvm.gc", "count"), previousGcCount < 0 ? 0 : Math.max(0, count - previousGcCount));
+        collector.setGauge(MetricsNames.gauge("jvm.gc", "time_ms"), previousGcTimeMs < 0 ? 0 : Math.max(0, timeMs - previousGcTimeMs));
+        previousGcCount = count;
+        previousGcTimeMs = timeMs;
+
+        if (osMXBean instanceof com.sun.management.OperatingSystemMXBean) {
+            double load = ((com.sun.management.OperatingSystemMXBean) osMXBean).getProcessCpuLoad();
+            if (load >= 0) {
+                collector.setGauge(MetricsNames.gauge("jvm.cpu", "process_pct"), Math.round(load * 100));
+            }
+        }
     }
 
     private void logByConfiguredLevel(String line) {

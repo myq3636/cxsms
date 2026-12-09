@@ -96,6 +96,7 @@ A2PMainRouting: (Priority=30,PhonePrefix=86,Relay=VENDOR81)
 | MU-05a～c | 消息上的时间字段 60、61（进入、供应商接受） | 能读回；以前写的没有字段 60 的条目也能读，时间为 0；复制消息时保留 |
 | MU-06a～c | `[METRICS-GAUGE]` 行 | JSON，带模块和仪表；超过 4 KB 拆成几行（part 2），没有远超 4 KB 的行 |
 | MU-07/07b | 数据库连接池等待 5，大于 `Metrics.Alert.DbPoolWaiting` 1 | 两个窗口只告警一次（300 秒后才重复）；告警行 `[METRICS-ALERT]` 是 JSON，`alert` 是 `db_pool_waiting` |
+| MU-09a～c | 先 `System.gc()` 再出一个窗口（2026-12-09） | `jvm.heap.used_mb`、`max_mb`、`used_pct`（0～100，已用不超过上限；刚 GC 完的测试进程 14 MB / 15816 MB，`used_pct` 取整为 0）；`jvm.gc.count` 这个窗口至少 1 次、有 `time_ms`；`jvm.cpu.process_pct` 在 0～100 |
 | MU-08 | `Metrics.Format=kv` | key=value 格式的行 |
 
 ### 4.2 全链路（MetricsIT MI）
@@ -124,7 +125,7 @@ A2PMainRouting: (Priority=30,PhonePrefix=86,Relay=VENDOR81)
 | MN-04 | HTTP Client 的短名字 | 保留，例如 `business.client.dr.sent_to_customer`，不是 `client.other` |
 | MN-05 | 不认识的 | `other` |
 
-### 4.4 采集工具（GwMetricsAgent，24 个单元测试）
+### 4.4 采集工具（GwMetricsAgent，单元测试；2026-12-09 实跑 29 个）
 
 | 类 | 测试 | 内容 |
 |---|---|---|
@@ -137,6 +138,10 @@ A2PMainRouting: (Priority=30,PhonePrefix=86,Relay=VENDOR81)
 | CommandRunnerTest | dryRunPrintsTheWindowsAndChangesNothing | 试运行只打印窗口，不改任何东西 |
 | | commandArgumentsAreTold | 命令参数有说明 |
 | | portalUrlIsRequired | 必须给 Portal 地址 |
+| HostSamplerTest（2026-12-09） | namesOfDisksAndRedisInstances | 路径到曲线名（`/` 为 `root`）；`[名字=]地址:端口` 的解析，名字默认是端口，格式错时报错 |
+| | memoryIsTotalLessAvailable | 内存使用率 = (MemTotal − MemAvailable) / MemTotal；读不到文件时没有这一项 |
+| | theWindowIsAModuleHostOfThisAgent | 本机窗口：模块 `host`、节点为 `agent.host`、ts 和窗口秒数；磁盘使用率和 GB，不存在的路径跳过；用模拟的 Redis 验证先 `AUTH` 再 `INFO memory`，得到 `used_mb`、`max_mb` |
+| | redisWithoutPasswordOrWithAWrongOne | 没有密码时不发 `AUTH`；密码错时报错，这个实例的值不出现，窗口照样生成 |
 | SenderTest | idleSendsAHeartbeatAlone | 空闲时单独发心跳 |
 | | tooLargeHalvesTheBatch | 太大时批量减半 |
 | | portalTakesTheBatchSignedAndThePositionsAreSaved | 带签名发出，Portal 收下后保存位置 |
@@ -159,6 +164,7 @@ A2PMainRouting: (Priority=30,PhonePrefix=86,Relay=VENDOR81)
 |---|---|---|
 | 2026-11-27 | 测试服务器全量回归（提交 `32c4d33` 的代码） | 三组全部通过 |
 | 2026-11-27 | 测试服务器单独重跑（取上面的实测输出） | MetricsIT 41、MetricsNamesCheck 5、GwMetricsAgent 24 项，全部通过 |
+| 2026-12-09 | 测试服务器，加了 JVM 堆内存、GC、进程 CPU（MU-09）和采集工具的本机指标（HostSamplerTest）后单独运行 | MetricsIT 44、MetricsNamesCheck 5 全部通过；采集工具 `mvn package` 29 个全部通过。MU-09a 第一版要求 `used_pct` > 0，刚 GC 完的测试进程是 14 MB / 15816 MB，取整为 0，改成 0～100 |
 
 ## 6. 没有覆盖到的
 

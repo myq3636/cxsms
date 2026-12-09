@@ -45,6 +45,8 @@ public class AgentProperties {
     @Valid
     private Read read = new Read();
     private Duration lagWarn = Duration.ofDays(5);
+    @Valid
+    private HostStats hostStats = new HostStats();
 
     public static class Portal {
         @NotBlank(message = "agent.portal.url is required (the ingest URL of Portal)")
@@ -135,6 +137,43 @@ public class AgentProperties {
         public void setMaxSize(DataSize maxSize) { this.maxSize = maxSize; }
     }
 
+    /** the machine's own window (module "host", node = agent.host): CPU, memory, disks, Redis memory */
+    public static class HostStats {
+        private boolean enabled = true;
+        private Duration interval = Duration.ofSeconds(30);
+        /** the paths whose file systems are reported, comma separated */
+        private String disks = "/,/mnt";
+        @Valid
+        private Redis redis = new Redis();
+
+        public boolean isEnabled() { return enabled; }
+        public void setEnabled(boolean enabled) { this.enabled = enabled; }
+        public Duration getInterval() { return interval; }
+        public void setInterval(Duration interval) { this.interval = interval; }
+        public String getDisks() { return disks; }
+        public void setDisks(String disks) { this.disks = disks; }
+        public Redis getRedis() { return redis; }
+        public void setRedis(Redis redis) { this.redis = redis; }
+    }
+
+    public static class Redis {
+        /** [name=]host:port, comma separated; the name (default the port) is the key of the curve; empty: none */
+        private String instances = "";
+        /** a properties file holding the password (the gateway's GmmsConfig.properties); empty: no AUTH */
+        private String passwordProperties = "";
+        private String passwordKey = "Redis_password";
+        private Duration timeout = Duration.ofSeconds(2);
+
+        public String getInstances() { return instances; }
+        public void setInstances(String instances) { this.instances = instances; }
+        public String getPasswordProperties() { return passwordProperties; }
+        public void setPasswordProperties(String passwordProperties) { this.passwordProperties = passwordProperties; }
+        public String getPasswordKey() { return passwordKey; }
+        public void setPasswordKey(String passwordKey) { this.passwordKey = passwordKey; }
+        public Duration getTimeout() { return timeout; }
+        public void setTimeout(Duration timeout) { this.timeout = timeout; }
+    }
+
     public static class Read {
         /** MB a second read from rolled files and far behind the live end (before decompression); 0: no limit */
         @Min(0)
@@ -178,4 +217,6 @@ public class AgentProperties {
     public void setRead(Read read) { this.read = read; }
     public Duration getLagWarn() { return lagWarn; }
     public void setLagWarn(Duration lagWarn) { this.lagWarn = lagWarn; }
+    public HostStats getHostStats() { return hostStats; }
+    public void setHostStats(HostStats hostStats) { this.hostStats = hostStats; }
 }
