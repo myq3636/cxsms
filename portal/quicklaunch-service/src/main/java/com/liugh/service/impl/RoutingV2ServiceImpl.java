@@ -142,7 +142,7 @@ public class RoutingV2ServiceImpl implements IRoutingV2Service {
         List<CustomerInfo> out = new ArrayList<CustomerInfo>();
         for (CustomerInfo c : all) {
             String s = c.getSite() == null ? "" : c.getSite().trim();
-            if (site.equalsIgnoreCase(s) || "vendor".equals(c.getRole()) && s.isEmpty()) out.add(c);
+            if (site.equalsIgnoreCase(s) || CustomerInfo.isChannelRole(c.getRole()) && s.isEmpty()) out.add(c);
         }
         return out;
     }
@@ -152,7 +152,7 @@ public class RoutingV2ServiceImpl implements IRoutingV2Service {
         if (defaultFile(file)) return 0;
         String name = customerOf(file);
         for (CustomerInfo c : allCustomers()) {
-            if (name.equals(c.getCustomerName()) && !"vendor".equals(c.getRole())) {
+            if (name.equals(c.getCustomerName()) && !CustomerInfo.isChannelRole(c.getRole())) {
                 try {
                     return Integer.parseInt(c.getSsid().trim());
                 } catch (Exception e) {
@@ -163,11 +163,11 @@ public class RoutingV2ServiceImpl implements IRoutingV2Service {
         return -1;
     }
 
-    /** 通道名 → ssid（customer_info 里 role=vendor 的） */
+    /** 通道名 → ssid（customer_info 里 role 是 vendor 或 blackhole 的） */
     private Map<String, Integer> channels() {
         Map<String, Integer> out = new HashMap<String, Integer>();
         for (CustomerInfo c : allCustomers()) {
-            if ("vendor".equals(c.getRole())) {
+            if (CustomerInfo.isChannelRole(c.getRole())) {
                 try {
                     out.put(c.getCustomerName(), Integer.parseInt(c.getSsid().trim()));
                 } catch (Exception e) {
@@ -324,7 +324,7 @@ public class RoutingV2ServiceImpl implements IRoutingV2Service {
         }
         List<Map<String, Object>> customers = new ArrayList<Map<String, Object>>();
         for (CustomerInfo c : allCustomers()) {
-            if ("vendor".equals(c.getRole())) continue;
+            if (CustomerInfo.isChannelRole(c.getRole())) continue;
             Map<String, Object> m = new LinkedHashMap<String, Object>();
             m.put("file", c.getCustomerName());
             m.put("ssid", c.getSsid());
@@ -1737,7 +1737,7 @@ public class RoutingV2ServiceImpl implements IRoutingV2Service {
 
     private String siteOf(int ssid) {
         for (CustomerInfo c : everyCustomer()) {
-            if (String.valueOf(ssid).equals(c.getSsid() == null ? null : c.getSsid().trim()) && !"vendor".equals(c.getRole())) return c.getSite();
+            if (String.valueOf(ssid).equals(c.getSsid() == null ? null : c.getSsid().trim()) && !CustomerInfo.isChannelRole(c.getRole())) return c.getSite();
         }
         return null;
     }
@@ -1762,7 +1762,7 @@ public class RoutingV2ServiceImpl implements IRoutingV2Service {
         for (String k : gateways.keySet()) keys.add(k.toLowerCase(Locale.ROOT));
         for (CustomerInfo c : everyCustomer()) {
             String s = c.getSite() == null ? "" : c.getSite().trim().toLowerCase(Locale.ROOT);
-            if (!"vendor".equals(c.getRole()) && !keys.contains(s)) out.add(c.getCustomerName() + (s.isEmpty() ? "" : "（" + c.getSite().trim() + "）"));
+            if (!CustomerInfo.isChannelRole(c.getRole()) && !keys.contains(s)) out.add(c.getCustomerName() + (s.isEmpty() ? "" : "（" + c.getSite().trim() + "）"));
         }
         return out;
     }

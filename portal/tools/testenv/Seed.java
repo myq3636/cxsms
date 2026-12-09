@@ -17,8 +17,8 @@ public class Seed {
           JSONObject o = JSON.parseObject(e.getValue()); String ssid = null, role = "";
           for (String k : o.keySet()) { if ("CCBSSID".equalsIgnoreCase(k)) ssid = o.getString(k); if ("Role".equalsIgnoreCase(k)) role = o.getString(k); }
           if (ssid == null) continue;
-          boolean vendor = "vendor".equalsIgnoreCase(role);
-          p.setString(1, ssid.trim()); p.setString(2, e.getKey()); p.setString(3, vendor ? "vendor" : "customer"); p.setString(4, e.getKey()); p.setString(5, e.getKey()); p.setString(6, "POP1");
+          boolean vendor = com.liugh.entity.CustomerInfo.isChannelRole(role);   // vendor or blackhole
+          p.setString(1, ssid.trim()); p.setString(2, e.getKey()); p.setString(3, vendor ? role.toLowerCase() : "customer"); p.setString(4, e.getKey()); p.setString(5, e.getKey()); p.setString(6, "POP1");
           p.executeUpdate(); if (vendor) vend++; else cust++;
         }
         for (String[] x : new String[][]{{"9802", "FTB", "customer", "POP2"}, {"9803", "FTC", "customer", ""}, {"9902", "MOCKV2", "vendor", ""}}) {

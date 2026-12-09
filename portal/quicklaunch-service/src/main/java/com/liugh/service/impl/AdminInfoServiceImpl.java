@@ -550,7 +550,7 @@ public class AdminInfoServiceImpl extends ServiceImpl<AdminInfoMapper, AdminInfo
 		response.setCustomer(customers);
 		response.setDc(dcs);
 		for (CustomerInfo customerInfo : infos) {
-			if ("vendor".equals(customerInfo.getRole())) {
+			if (CustomerInfo.isChannelRole(customerInfo.getRole())) {   // vendor or blackhole
 				dcs.add(customerInfo);
 			}else {
 				customers.add(customerInfo);
@@ -575,7 +575,7 @@ public class AdminInfoServiceImpl extends ServiceImpl<AdminInfoMapper, AdminInfo
 		response.setCustomer(customers);
 		response.setDc(dcs);
 		for (CustomerInfo customerInfo : infos) {
-			if ("vendor".equals(customerInfo.getRole())) {
+			if (CustomerInfo.isChannelRole(customerInfo.getRole())) {   // vendor or blackhole
 				dcs.add(customerInfo);
 			}else {
 				customers.add(customerInfo);
@@ -595,7 +595,7 @@ public class AdminInfoServiceImpl extends ServiceImpl<AdminInfoMapper, AdminInfo
 		response.setCustomer(customers);
 		response.setDc(dcs);
 		for (CustomerInfo customerInfo : infos) {
-			if ("vendor".equals(customerInfo.getRole())) {
+			if (CustomerInfo.isChannelRole(customerInfo.getRole())) {   // vendor or blackhole
 				if (customerInfo.getMo() ==1) {
 					dcs.add(customerInfo);
 				}				

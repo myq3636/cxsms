@@ -74,6 +74,14 @@ public class CustomerInfo extends Model<CustomerInfo> implements Comparable{
     
     
 
+    /**
+     * A channel, not a customer: role vendor, or blackhole (the blackhole channels; the gateway routes to them as to any
+     * channel). Static, so not a property of the JSON answers. docs/Portal测试环境测试用例.md 第 3 节问题 1
+     */
+    public static boolean isChannelRole(String role) {
+        return "vendor".equalsIgnoreCase(role) || "blackhole".equalsIgnoreCase(role);
+    }
+
     public String getRole() {
 		return role;
 	}

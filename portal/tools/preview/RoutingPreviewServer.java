@@ -190,7 +190,7 @@ public class RoutingPreviewServer {
                 CustomerInfo c = new CustomerInfo();
                 c.setSsid(ssid.trim());
                 c.setCustomerName(e.getKey());
-                c.setRole("vendor".equalsIgnoreCase(role) ? "vendor" : "customer");
+                c.setRole(CustomerInfo.isChannelRole(role) ? role.toLowerCase() : "customer");   // vendor, blackhole or customer
                 c.setValid(1);
                 out.add(c);
             }
@@ -300,7 +300,7 @@ public class RoutingPreviewServer {
                     Map<String, Object> m = new LinkedHashMap<String, Object>();
                     m.put("ssid", c.getSsid());
                     m.put("customerName", c.getCustomerName());
-                    ("vendor".equals(c.getRole()) ? dc : cust).add(m);
+                    (CustomerInfo.isChannelRole(c.getRole()) ? dc : cust).add(m);
                 }
                 Map<String, Object> m = new LinkedHashMap<String, Object>();
                 m.put("customer", cust);
