@@ -133,6 +133,9 @@ public class RoutingPreviewServer {
         set(service, "reloadMode", "redis");
         set(service, "reloadHosts", "");
         set(service, "dingdingUrl", "");
+        // what Portal runs at start (@PostConstruct): the column check (one gateway here) and publishes cut by a restart
+        service.initGateways();
+        service.markInterrupted();
         controller = new RoutingV2Controller();
         set(controller, "service", service);
         loadCustomers();
