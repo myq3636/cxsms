@@ -1,0 +1,111 @@
+<!DOCTYPE html>
+<html>
+
+<head>
+    <meta charset="UTF-8">
+    <title>客户/通道监控</title>
+    <meta name="renderer" content="webkit">
+    <meta http-equiv="X-UA-Compatible" content="IE=edge,chrome=1">
+    <meta name="viewport" content="width=device-width,user-scalable=yes, minimum-scale=0.4, initial-scale=0.8,target-densitydpi=low-dpi" />
+    <link rel="stylesheet" href="../styles/font.css">
+    <link rel="stylesheet" href="../styles/xadmin.css">
+    <link rel="stylesheet" href="../styles/monitors-chart-gateway.css">
+    <script src="../scripts/modernizr.js"></script>
+    <script type="text/javascript" src="../lib/jquery.min.js"></script>
+    <script type="text/javascript" src="../lib/layui/layui.js" charset="utf-8"></script>
+    <script src="../scripts/xadmin.js"></script>
+    <script src="../lib/echarts.min.js"></script>
+    <script src="../scripts/monitors-chart-gateway-common.js"></script>
+</head>
+
+<body class="gw-page">
+    <div class="x-nav">
+        <span class="layui-breadcrumb"><a>客户/通道监控</a></span>
+        <a class="layui-btn layui-btn-small" style="line-height:1.6em;margin-top:3px;float:right" href="javascript:location.replace(location.href);" title="刷新">
+            <i class="layui-icon" style="line-height:30px">ဂ</i></a>
+    </div>
+    <div class="x-body">
+        <div class="gw-toolbar">
+            <form class="layui-form">
+                <input type="hidden" id="view" value="customer">
+                <div class="layui-inline">
+                    <span class="gw-tabs"><a href="javascript:;" data-view="customer" class="gw-on">客户</a><a href="javascript:;" data-view="channel">通道</a></span>
+                </div>
+                <div class="layui-inline">
+                    <label class="layui-form-label" id="ssid-label">客户</label>
+                    <div class="layui-input-inline" style="width: 260px">
+                        <select id="ssid" name="ssid" lay-filter="filter" lay-search=""><option value="">全部</option></select>
+                    </div>
+                </div>
+                <div class="layui-inline">
+                    <label class="layui-form-label">周期</label>
+                    <div class="layui-input-inline gw-narrow">
+                        <select id="period" name="period" lay-filter="filter">
+                            <option value="3h">3小时</option>
+                            <option value="6h">6小时</option>
+                            <option value="24h">天</option>
+                            <option value="w">星期</option>
+                            <option value="m">月</option>
+                            <option value="y">年</option>
+                            <option value="custom">自定义</option>
+                        </select>
+                    </div>
+                </div>
+                <div class="layui-inline gw-custom" style="display:none">
+                    <div class="layui-input-inline gw-range">
+                        <input type="text" id="range" class="layui-input" placeholder="开始 - 结束" readonly>
+                    </div>
+                </div>
+                <div class="layui-inline">
+                    <label class="layui-form-label">单位</label>
+                    <div class="layui-input-inline gw-narrow">
+                        <select id="unit" name="unit" lay-filter="filter">
+                            <option value="count">条</option>
+                            <option value="tps">条/秒</option>
+                        </select>
+                    </div>
+                </div>
+                <div class="layui-inline">
+                    <label class="layui-form-label">排行前</label>
+                    <div class="layui-input-inline" style="width: 70px">
+                        <select id="topn" name="topn" lay-filter="filter">
+                            <option value="10">10</option>
+                            <option value="20">20</option>
+                            <option value="5">5</option>
+                        </select>
+                    </div>
+                </div>
+            </form>
+            <div class="gw-note">数据来自网关的按 ssid 计数（Metrics.Ssid.Enable）。DR 成功率、按国家的量请看
+                <a href="javascript:;" id="to-cdr" style="color:#2563eb">监控消息图表（CDR）→</a></div>
+        </div>
+
+        <div class="gw-section" id="sec-top">
+            <div class="gw-section-head"><h2 id="top-title">客户排行</h2><span class="gw-section-note">点一条曲线或一根柱子，下面的明细就只看那一个</span></div>
+            <div class="gw-section-body gw-grid">
+                <div class="gw-card view-customer" data-chart="c-top"></div>
+                <div class="gw-card view-customer" data-chart="c-topRejected"></div>
+                <div class="gw-card view-channel" data-chart="h-top" style="display:none"></div>
+                <div class="gw-card view-channel" data-chart="h-topFailed" style="display:none"></div>
+            </div>
+        </div>
+
+        <div class="gw-section" id="sec-detail">
+            <div class="gw-section-head"><h2>明细</h2><span id="gw-current" class="gw-current"></span></div>
+            <div class="gw-section-body gw-grid">
+                <div class="gw-card view-customer" data-chart="c-funnel"></div>
+                <div class="gw-card view-customer" data-chart="c-ratio"></div>
+                <div class="gw-card view-customer" data-chart="c-dr"></div>
+                <div class="gw-card view-customer" data-chart="c-drWindow"></div>
+                <div class="gw-card view-channel" data-chart="h-funnel" style="display:none"></div>
+                <div class="gw-card view-channel" data-chart="h-flow" style="display:none"></div>
+                <div class="gw-card view-channel" data-chart="h-drReturn" style="display:none"></div>
+                <div class="gw-card view-channel" data-chart="h-rtt" style="display:none"></div>
+            </div>
+        </div>
+    </div>
+</body>
+
+</html>
+
+<script src="../scripts/monitors-chart-gateway-ssid.js"></script>

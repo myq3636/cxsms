@@ -1,0 +1,108 @@
+<!doctype html>
+<html lang="en">
+
+<head>
+    <meta charset="UTF-8">
+    <title>quick lanuch</title>
+    <meta name="renderer" content="webkit|ie-comp|ie-stand">
+    <meta http-equiv="X-UA-Compatible" content="IE=edge,chrome=1">
+    <meta name="viewport" content="width=device-width,user-scalable=yes, minimum-scale=0.4, initial-scale=0.8,target-densitydpi=low-dpi" />
+    <meta http-equiv="Cache-Control" content="no-siteapp" />
+
+    <link rel="stylesheet" href="../styles/font.css">
+    <link rel="stylesheet" href="../styles/xadmin.css">
+    <link rel="stylesheet" href="../styles/formSelects-v4.css">
+
+    <!-- build:js scripts/vendor/modernizr.js -->
+    <script src="../scripts/modernizr.js"></script>
+    <!-- endbuild -->
+    <script type="text/javascript" src="../lib/jquery.min.js"></script>
+    <script type="text/javascript" src="../lib/layui/layui.js" charset="utf-8"></script>
+    <!-- build:js ../scripts/xadmin.js -->
+    <script src="../scripts/xadmin.js"></script>
+    <!-- endbuild -->
+</head>
+
+<body>
+    <div class="x-nav">
+        <span class="layui-breadcrumb">
+                <a>我的桌面</a>
+                <a>
+                  <cite>消息推送</cite></a>
+              </span>
+
+    </div>
+    <div class="x-body">
+        <div class="layui-row">
+            <form class="layui-form" enctype="multipart/form-data" id="uploadForm" action="">
+                
+                <div class="layui-form-item">
+                    <label class="layui-form-label">发送方号码</label>
+                    <div class="layui-input-inline" style="width:500px;">
+                        <input class="layui-input" placeholder="senderId" name="sender" id="sender" style="width:49%; float: left;" value="all">
+                    </div>
+                </div>
+                <div class="layui-form-item layui-form-text">
+                    <label class="layui-form-label">消息内容</label>
+                    <div class="layui-input-inline layui-row">
+                        <div class="layui-col-md6 message-content" style="width: 50%;">
+                            <textarea lay-verify="required" name="content" placeholder="请输入消息内容" class="layui-textarea" onblur="inputblur(this)"></textarea>
+                        </div>
+                        <div class="layui-word-aux tishi layui-col-md6" >提示：上传文件支持消息模板替换模式，参数按顺序替换，替代关键词是#replace#</div>
+                    </div>
+                    <div class="layui-word-aux tishi layui-col-md12">
+							消息内容长度： <label name="msglen" id="msglen" style="color:red">0</label>，
+							消息条数： <label name="msgcount" id="msgcount" style="color:red">0</label>， （按照70/67计算）				
+					</div>
+                </div>
+                <div class="layui-form-item">
+                    <label class="layui-form-label">接收方号码</label>
+					<input class="layui-input" placeholder="文件和输入框只能选择一种,号码已国家码开头" name="msisdn" id="msisdn" style="width:49%; float: left;">
+                </div>
+				<div class="layui-form-item">                    
+					<label class="layui-form-label">发送时间</label>
+					<div class="layui-input-inline">
+						<select lay-filter="sendType" id="sendType" lay-verify="required">																			
+							<option value="0">立即发送</option>
+							<option value="1">定时发送</option>							
+						</select>
+					</div>					
+					<div class="layui-input-inline" style="display:none" id="startDiv">						
+                        <input class="layui-input" placeholder="选择时间" name="startTime" id="startTime">
+					</div>					
+                </div>
+                <div class="layui-col-md12" style="margin-top:2px;">
+                        <div class="layui-input-inline">
+                            <label class="layui-form-label">Site</label>
+                            <div class="layui-input-inline">
+                                <select id="site" name="site" lay-filter="site" lay-search="">
+                                    <option value="All">All</option>
+                                    <option value="POP1">POP1</option>
+                                    <option value="POP2">POP2</option>
+                                </select>
+                            </div>
+                        </div>
+                </div>
+                <div class="layui-col-md12" style="margin-top:2px;">
+                        <div class="layui-input-inline">
+                            <label class="layui-form-label">通道</label>
+                            <div class="layui-input-inline">
+                                <select id="dc" name="dc" lay-filter="dc" lay-search=""></select>
+                            </div>
+                        </div>
+                </div>
+                <div class="layui-form-item">
+                    <div class="layui-input-block" >
+                        <button class="layui-btn" lay-submit lay-filter="pushMessage">发送</button> 
+                        <button type="reset" class="layui-btn layui-btn-primary">重置</button>
+						<button class="layui-btn" class="layui-btn layui-btn-primary" id="downloadtemplate">下载文件模板</button>						
+                    </div>
+                </div>
+
+            </form>
+        </div>
+</body>
+
+<!-- build:js ../scripts/message_push.js -->
+<script src="../scripts/message_push.js"></script>
+<!-- endbuild -->

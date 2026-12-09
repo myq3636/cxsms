@@ -1,0 +1,268 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "http://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.liugh.mapper.CdrMapper">
+
+    <!-- 通用查询映射结果 -->
+    <resultMap id="BaseResultMap" type="com.liugh.entity.Cdr">
+        <id column="ID" property="id" />
+        <result column="CDRType" property="CDRType" />
+        <result column="InTransID" property="InTransID" />
+        <result column="OutTransID" property="OutTransID" />
+        <result column="InMsgID" property="InMsgID" />
+        <result column="OutMsgID" property="OutMsgID" />
+        <result column="OSsID" property="OSsID" />
+        <result column="RSsID" property="RSsID" />
+        <result column="GmmsMsgType" property="GmmsMsgType" />
+        <result column="MessageType" property="MessageType" />
+        <result column="MessageSize" property="MessageSize" />
+        <result column="ProtocolVersion" property="ProtocolVersion" />
+        <result column="SenderAddrType" property="SenderAddrType" />
+        <result column="RecipientAddrType" property="RecipientAddrType" />
+        <result column="SenderAddresses" property="SenderAddresses" />
+        <result column="RecipientAddresses" property="RecipientAddresses" />
+        <result column="TimeMark" property="TimeMark" />
+        <result column="ExpiryDate" property="ExpiryDate" />
+        <result column="DeliveryReport" property="DeliveryReport" />
+        <result column="Priority" property="Priority" />
+        <result column="ContentType" property="ContentType" />
+        <result column="textcontent" property="textcontent" />
+        <result column="StatusCode" property="StatusCode" />
+        <result column="StatusText" property="StatusText" />
+        <result column="InClientPull" property="InClientPull" />
+        <result column="OutClientPull" property="OutClientPull" />
+        <result column="DeliveryChannel" property="DeliveryChannel" />
+        <result column="DateIn" property="DateIn" />
+        <result column="MilterActionCode" property="MilterActionCode" />
+        <result column="O_Operator" property="oOperator" />
+        <result column="R_Operator" property="rOperator" />
+        <result column="ActionCode" property="ActionCode" />
+        <result column="Current_A2P" property="currentA2p" />
+        <result column="O_A2P" property="oA2p" />
+        <result column="R_A2P" property="rA2p" />
+        <result column="MsgID" property="MsgID" />
+        <result column="Split" property="Split" />
+        <result column="msgRefNum" property="msgRefNum" />
+        <result column="totalSegments" property="totalSegments" />
+        <result column="segmentSeqNum" property="segmentSeqNum" />
+        <result column="CDRTime" property="CDRTime" />
+        <result column="InCsm" property="InCsm" />
+        <result column="ServiceTypeID" property="ServiceTypeID" />
+        <result column="ScheduleDeliveryTime" property="ScheduleDeliveryTime" />
+        <result column="MessageState" property="MessageState" />
+    </resultMap>
+    
+    <resultMap id="Status_Group_Map" type="com.liugh.entity.GroupStatusCode">
+    	<result column="count" property="count" />
+    	<result column="StatusCode" property="statusCode" />        
+    </resultMap>
+    
+    <resultMap id="CdrType_Group_Map" type="com.liugh.entity.GroupCdrType">   	
+        <result column="count" property="count" />
+        <result column="CDRType" property="cdrType" />
+    </resultMap>
+
+    <!-- 通用查询结果列 -->
+    <sql id="Base_Column_List">
+        ID AS id, CDRType, InTransID, OutTransID, InMsgID, OutMsgID, OSsID, RSsID, GmmsMsgType, MessageType, MessageSize, ProtocolVersion, SenderAddrType, RecipientAddrType, SenderAddresses, RecipientAddresses, TimeMark, ExpiryDate, DeliveryReport, Priority, ContentType, textcontent, StatusCode, StatusText, InClientPull, OutClientPull, DeliveryChannel, DateIn, MilterActionCode, O_Operator AS oOperator, R_Operator AS rOperator, ActionCode, Current_A2P AS currentA2p, O_A2P AS oA2p, R_A2P AS rA2p, MsgID, Split, msgRefNum, totalSegments, segmentSeqNum, CDRTime, InCsm, ServiceTypeID, ScheduleDeliveryTime, MessageState
+    </sql>
+    
+    <!-- @Param("statusCode") Integer statusCode, 
+         @Param("cdrType") String cdrType, 
+         @Param("effectiveStartTime")String effectiveStartTime,
+         @Param("order")int order,
+         @Param("effectiveEndTime")String effectiveEndTime
+    -->
+    <select id="selectPageByConditionCdr"  resultMap="BaseResultMap">
+        select c.* from cdr c 
+        where 1=1
+        <if test="statusCode != -1 ">
+           and (c.StatusCode=#{statusCode})
+        </if>        
+        <if test="effectiveStartTime != null and effectiveStartTime != '' and effectiveEndTime != null and effectiveEndTime != '' ">
+            and c.TimeMark between FROM_UNIXTIME(#{effectiveStartTime,jdbcType=BIGINT}/1000) and FROM_UNIXTIME(#{effectiveEndTime,jdbcType=BIGINT}/1000)
+        </if>
+        <if test="cdrType != null and cdrType != ''">
+            and (c.CDRType=#{cdrType})
+        </if>
+        <choose>
+                <when test="order==0">
+                     ORDER BY c.TimeMark Desc
+                </when>
+                <otherwise>
+                    ORDER BY c.TimeMark ASC
+                </otherwise>
+       </choose>
+    </select>
+    
+    <select id="selectCdrByReciptAddr"  resultMap="BaseResultMap">
+        select * from cdr where RecipientAddresses=#{RecipientAddresses}
+    </select>
+    
+    <select id="selectCodes"  resultType="java.lang.String">
+        select cdr.StatusCode from cdr group by cdr.StatusCode
+    </select>
+    
+    <select id="groupByCodesBetweenTimeStamp"  resultMap="Status_Group_Map">
+        select count(cdr.StatusCode) as count, cdr.StatusCode from cdr where cdr.OSsID = #{ssid} and cdr.TimeMark between FROM_UNIXTIME(#{effectiveStartTime,jdbcType=BIGINT}/1000) and FROM_UNIXTIME(#{effectiveEndTime,jdbcType=BIGINT}/1000) and cdr.InMsgID like #{batch}"%" group by cdr.StatusCode
+    </select>
+    
+    <select id="groupByCodes"  resultMap="Status_Group_Map">
+        select count(cdr.StatusCode) as count, cdr.StatusCode from cdr where cdr.TimeMark between date_sub(now(), INTERVAL 540 MINUTE) AND  now() group by cdr.StatusCode
+    </select>
+    
+    <select id="groupByCdrType"  resultMap="CdrType_Group_Map">
+        select count(cdr.CDRType) as count, cdr.CDRType from cdr where cdr.TimeMark between date_sub(now(), INTERVAL 540 MINUTE) AND now() group by cdr.CDRType
+    </select>
+    
+    <select id="groupByOSSIDAndStatus" resultType="Map">
+        select count(cdr.ID) as count, cdr.StatusCode, cdr.OSsID as ssid from cdr where (cdr.TimeMark between date_sub(now(), INTERVAL 540 MINUTE) AND now()) and cdr.CDRType in ('IN_SUBMIT', 'IN_DELI_REP') group by cdr.OSSID, cdr.StatusCode
+    </select>
+    
+    <!-- CDRTime (ms) compared with constants, not from_unixtime(CDRTime/1000): idx_cdr_ct_type_r can be used -->
+    <select id="groupByRSSIDAndStatus" resultType="Map">
+        select count(cdr.ID) as count, cdr.StatusCode, cdr.RSsID as ssid from cdr where (cdr.CDRTime between (UNIX_TIMESTAMP() - 3600) * 1000 AND UNIX_TIMESTAMP() * 1000) and cdr.CDRType in ('OUT_SUBMIT', 'OUT_DELI_REP') group by cdr.RSSID, cdr.StatusCode
+    </select>
+    
+    <select id="groupByOSSIDAndStatusPreHour" resultType="Map">
+        select count(cdr.ID) as count, cdr.StatusCode, cdr.OSsID as ssid from cdr where (cdr.TimeMark between date_sub(now(), INTERVAL 540 MINUTE) AND now()) and cdr.CDRType in ('IN_SUBMIT', 'IN_DELI_REP') group by cdr.OSSID, cdr.StatusCode
+    </select>
+    
+    <select id="groupByRSSIDAndStatusPreHour" resultType="Map">
+        select count(cdr.ID) as count, cdr.StatusCode, cdr.RSsID as ssid from cdr where (cdr.CDRTime between (UNIX_TIMESTAMP() - 32400) * 1000 AND UNIX_TIMESTAMP() * 1000) and cdr.CDRType in ('OUT_SUBMIT', 'OUT_DELI_REP') group by cdr.RSSID, cdr.StatusCode
+    </select>
+    
+    <select id="existTable" parameterType="String" resultType="Integer">  
+        select count(*)  
+        from information_schema.TABLES  
+        where LCASE(table_name)=#{tableName} 
+    </select>
+    
+    <update id="dropTable">  
+        DROP TABLE IF EXISTS ${tableName} 
+    </update>  
+    
+    <update id="renameTable" parameterType="java.lang.String">
+      rename table cdr to ${tableName};
+    </update>
+    
+    <update id="createNewTable" parameterType="String">  
+        CREATE TABLE ${tableName} (          
+			`ID` INT(11) NOT NULL AUTO_INCREMENT,
+			`CDRType` VARCHAR(100) NULL DEFAULT '',
+			`InTransID` VARCHAR(100) NULL DEFAULT '',
+			`OutTransID` VARCHAR(100) NULL DEFAULT '',
+			`InMsgID` VARCHAR(1024) NULL DEFAULT '',
+			`OutMsgID` VARCHAR(100) NULL DEFAULT '',
+			`OSsID` INT(11) NULL DEFAULT '0',
+			`RSsID` INT(11) NULL DEFAULT '0',
+			`GmmsMsgType` VARCHAR(100) NULL DEFAULT '',
+			`MessageType` VARCHAR(100) NULL DEFAULT '',
+			`MessageSize` INT(11) NULL DEFAULT '0',
+			`ProtocolVersion` VARCHAR(255) NULL DEFAULT '',
+			`SenderAddrType` VARCHAR(10) NULL DEFAULT '',
+			`RecipientAddrType` VARCHAR(100) NULL DEFAULT '',
+			`SenderAddresses` VARCHAR(255) NULL DEFAULT '',
+			`RecipientAddresses` VARCHAR(255) NULL DEFAULT '',
+			`TimeMark` DATETIME NULL DEFAULT NULL,
+			`ExpiryDate` DATETIME NULL DEFAULT NULL,
+			`DeliveryReport` TINYINT(4) NULL DEFAULT '0',
+			`Priority` VARCHAR(100) NULL DEFAULT NULL,
+			`ContentType` VARCHAR(200) NULL DEFAULT '',
+			`textcontent` VARCHAR(2048) NOT NULL,
+			`StatusCode` VARCHAR(100) NULL DEFAULT '',
+			`StatusText` VARCHAR(100) NULL DEFAULT '',
+			`InClientPull` TINYINT(4) NULL DEFAULT '0',
+			`OutClientPull` TINYINT(4) NULL DEFAULT '0',
+			`DeliveryChannel` VARCHAR(255) NULL DEFAULT '',
+			`DateIn` DATETIME NULL DEFAULT NULL,
+			`MilterActionCode` INT(4) NULL DEFAULT '0',
+			`O_Operator` INT(11) NULL DEFAULT '-1',
+			`R_Operator` INT(11) NULL DEFAULT '-1',
+			`ActionCode` INT(11) NULL DEFAULT '-1',
+			`Current_A2P` INT(11) NULL DEFAULT '0',
+			`O_A2P` INT(11) NULL DEFAULT '0',
+			`R_A2P` INT(11) NULL DEFAULT '0',
+			`MsgID` VARCHAR(1024) NULL DEFAULT '',
+			`Split` INT(11) NULL DEFAULT '0',
+			`msgRefNum` VARCHAR(100) NULL DEFAULT '',
+			`totalSegments` INT(4) NULL DEFAULT '0',
+			`segmentSeqNum` INT(4) NULL DEFAULT '0',
+			`CDRTime` BIGINT(20) NULL DEFAULT '0',
+			`InCsm` TINYINT(4) NOT NULL DEFAULT '0',
+			`ServiceTypeID` INT(11) NOT NULL DEFAULT '0',
+			`ScheduleDeliveryTime` DATETIME NULL DEFAULT NULL,
+			`MessageState` TINYINT(4) NULL DEFAULT NULL,
+			PRIMARY KEY (`ID`),
+			INDEX `idx_cdr_tm_type_o` (`TimeMark`, `CDRType`, `OSsID`, `StatusCode`),
+			INDEX `idx_cdr_ct_type_r` (`CDRTime`, `CDRType`, `RSsID`, `StatusCode`),
+			INDEX `idx_cdr_ossid_tm` (`OSsID`, `TimeMark`),
+			INDEX `idx_cdr_status` (`StatusCode`),
+			INDEX `idx_cdr_recipient` (`RecipientAddresses`)
+		)
+		COLLATE='utf8_general_ci'
+		ENGINE=InnoDB;
+    </update>
+
+    <!-- the hourly cleanup, a batch at a time (BackupCdrTask): rows of CDRTime before, by idx_cdr_ct_type_r -->
+    <delete id="deleteBefore">
+        DELETE FROM cdr WHERE CDRTime &lt; #{before} LIMIT #{limit}
+    </delete>
+    
+    <insert id="insertCdr" >
+        insert into ${tableName}
+        (CDRType,InTransID,OutTransID,InMsgID,OutMsgID,OSsID,RSsID,
+        GmmsMsgType,MessageType,MessageSize,ProtocolVersion,
+        SenderAddrType,RecipientAddrType,SenderAddresses,RecipientAddresses,
+        TimeMark,ExpiryDate,DeliveryReport,Priority,ContentType,textcontent,
+        StatusCode,StatusText,InClientPull,OutClientPull,DeliveryChannel,DateIn,
+        MilterActionCode,O_Operator,R_Operator,ActionCode,Current_A2P,O_A2P,R_A2P,
+        MsgID,Split,msgRefNum,totalSegments,segmentSeqNum,CDRTime,InCsm,ServiceTypeID,
+        ScheduleDeliveryTime,MessageState)
+        values
+        (#{cdr.CDRType},
+			#{cdr.InTransID},
+			#{cdr.OutTransID},
+			#{cdr.InMsgID},
+			#{cdr.OutMsgID},
+			#{cdr.OSsID},
+			#{cdr.RSsID},
+			#{cdr.GmmsMsgType},
+			#{cdr.MessageType},
+			#{cdr.MessageSize},
+			#{cdr.ProtocolVersion},
+			#{cdr.SenderAddrType},
+			#{cdr.RecipientAddrType},
+			#{cdr.SenderAddresses},
+			#{cdr.RecipientAddresses},
+			#{cdr.TimeMark},
+			#{cdr.ExpiryDate},
+			#{cdr.DeliveryReport},
+			#{cdr.Priority},
+			#{cdr.ContentType},
+			#{cdr.textcontent},
+			#{cdr.StatusCode},
+			#{cdr.StatusText},
+			#{cdr.InClientPull},
+			#{cdr.OutClientPull},
+			#{cdr.DeliveryChannel},
+			#{cdr.DateIn},
+			#{cdr.MilterActionCode},
+			#{cdr.oOperator},
+			#{cdr.rOperator},
+			#{cdr.ActionCode},
+			#{cdr.currentA2p},
+			#{cdr.oA2p},
+			#{cdr.rA2p},
+			#{cdr.MsgID},
+			#{cdr.Split},
+			#{cdr.msgRefNum},
+			#{cdr.totalSegments},
+			#{cdr.segmentSeqNum},
+			#{cdr.CDRTime},
+			#{cdr.InCsm},
+			#{cdr.ServiceTypeID},
+			#{cdr.ScheduleDeliveryTime},
+			#{cdr.MessageState})
+    </insert> 
+
+</mapper>

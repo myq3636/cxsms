@@ -1,0 +1,33 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "http://mybatis.org/dtd/mybatis-3-mapper.dtd">
+
+
+<mapper namespace="com.liugh.mapper.TexterMsgInfoMapper">
+    
+    <resultMap id="BaseResultMap" type="com.liugh.entity.TexterMsgInfo">
+        <id column="id" property="id" />
+        <result column="expired" property="expired" />
+        <result column="texter_id" property="texterId" />
+        <result column="request_date" property="requestDate" />
+        <result column="status_code" property="statusCode" />
+        <result column="status" property="status" />
+        <result column="mcc_mnc" property="mccMnc" />
+        <result column="expiration_date" property="expirationDate" />
+        <result column="msisdn" property="msisdn" />
+        <result column="message_key" property="messageKey" />
+        <result column="preferred_alpha_numeric_sender" property="preferredAlphaNumericSender" />
+        <result column="preferred_numeric_sender" property="preferredNumericSender" />
+        <result column="sender" property="sender" />
+        <result column="content" property="content" />
+        <result column="phone_received_datetime" property="phoneReceivedDateTime" />
+        <result column="service_center" property="serviceCenter" />
+        <result column="result_received_datetime" property="resultReceivedDateTime" />
+        <result column="synced_with_ntp" property="syncedWithNTP" />	
+    </resultMap>
+
+    <!-- 通用查询结果列 -->
+    <sql id="Base_Column_List">
+        
+    </sql>
+
+</mapper>

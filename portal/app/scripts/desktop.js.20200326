@@ -1,0 +1,57 @@
+function initData() {
+    console.log('vvvvvvvvvvv', sessionStorage.getItem('token'))
+    var nickname = getQueryString('nickname'),
+        userType = localStorage.getItem('userType');
+    $('#userName').text(nickname);
+    if (userType === '1') {
+        var li = '<li>' +
+                      '<a _href="../html/super-admin.html">' +
+                      '<i class="iconfont">&#xe723;</i>' +
+                      '<cite>注册审批</cite>' +
+                      '</a>' +
+                  '</li>'+
+                  '<li>' +
+                      '<a _href="../html/unit-price.html">' +
+                      '<i class="iconfont">&#xe723;</i>' +
+                      '<cite>单价管理</cite>' +
+                      '</a>' +
+                  '</li>'+
+                  '<li>' +
+                        '<a _href="../html/welcome.html">' +
+                        '<i class="iconfont">&#xe68e;</i>' +
+                        '<cite>消息统计</cite>' +
+                        '</a>' +
+                        '</li>'+
+                  '<li>' +
+                        '<a _href="../html/user-list.html">' +
+                        '<i class="iconfont">&#xe770;</i>' +
+                        '<cite>消息状态管理</cite>' +
+                        '</a>' +
+                        '</li>'+
+                  '<li>' +
+                        '<a _href="../html/version-control.html">' +
+                        '<i class="iconfont">&#xe609;</i>' +
+                        '<cite>成功率统计</cite>' +
+                        '</a>' +
+                        '</li>'
+        $('#nav').append(li);
+    }
+}
+initData();
+
+function getQueryString(name) {
+    var reg = new RegExp('(^|&)' + name + '=([^&]*)(&|$)', 'i');
+    var r = window.location.search.substr(1).match(reg);
+    if (r != null)
+        return decodeURI(r[2]);
+    return null;
+}
+
+function exitLaunch() {
+    layer.confirm('确认退出系统吗？', function(index) {
+        location.href = '../index.html';
+        layer.msg('退出成功！', {
+            icon: 1
+        });
+    });
+}

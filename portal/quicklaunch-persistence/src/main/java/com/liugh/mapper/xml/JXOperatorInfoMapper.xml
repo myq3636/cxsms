@@ -1,0 +1,26 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "http://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.liugh.mapper.JXOperatorInfoMapper">
+
+    <!-- 通用查询映射结果 -->
+    <resultMap id="BaseResultMap" type="com.liugh.entity.JXOperatorInfo">
+        <result column="id" property="id" />
+        <result column="country_code" property="countryCode" />
+        <result column="country_name" property="countryName" />
+        <result column="sn" property="sn" />
+        <result column="csn" property="csn" />
+        <result column="cname" property="cname" />
+        <result column="mccmnc" property="mccmnc" />
+        <result column="operator_name" property="operatorName" />
+        <result column="operator_short_name" property="operatorShortName" />
+    </resultMap>
+    <!-- 通用查询结果列 -->
+    <sql id="Base_Column_List">
+        id, country_name as countryName, country_code AS countryCode, sn, csn, cname,operator_name as operatorName, operator_short_name as operatorShortName,mccmnc
+    </sql>
+    
+    <select id="selectOperatorByMccmnc"  resultMap="BaseResultMap">
+        select * from jx_operator_info where mccmnc=#{mccmnc} limit 1
+    </select>
+
+</mapper>

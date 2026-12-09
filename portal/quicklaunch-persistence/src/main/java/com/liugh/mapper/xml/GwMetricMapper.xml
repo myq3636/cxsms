@@ -1,0 +1,81 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "http://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.liugh.mapper.GwMetricMapper">
+
+    <resultMap id="WindowKeyMap" type="com.liugh.entity.gwmetrics.GwRows$WindowKey">
+        <constructor>
+            <arg column="module" javaType="java.lang.String"/>
+            <arg column="node" javaType="java.lang.String"/>
+            <arg column="ts" javaType="_long"/>
+        </constructor>
+    </resultMap>
+
+    <insert id="insertWindows">
+        INSERT IGNORE INTO gw_metric_window (cluster, module, node, ts, token, received_at) VALUES
+        <foreach collection="rows" item="r" separator=",">
+            (#{cluster}, #{r.module}, #{r.node}, #{r.ts}, #{token}, #{receivedAt})
+        </foreach>
+    </insert>
+
+    <select id="selectWindowsOfToken" resultMap="WindowKeyMap">
+        SELECT module, node, ts FROM gw_metric_window WHERE token = #{token} AND cluster = #{cluster}
+    </select>
+
+    <!-- counters and gauges: p50_sum / p95 / p99 NULL; GREATEST of a NULL is NULL, hence the COALESCE -->
+    <insert id="upsertMetrics1m">
+        INSERT INTO gw_metric_1m (cluster, bucket_time, module, metric, kind, v_sum, v_n, v_max, p50_sum, p95, p99) VALUES
+        <foreach collection="rows" item="r" separator=",">
+            (#{cluster}, #{r.bucketTime}, #{r.module}, #{r.metric}, #{r.kind}, #{r.vSum}, #{r.vN}, #{r.vMax},
+             #{r.p50Sum,jdbcType=DOUBLE}, #{r.p95,jdbcType=DOUBLE}, #{r.p99,jdbcType=DOUBLE})
+        </foreach>
+        ON DUPLICATE KEY UPDATE
+            v_sum = v_sum + VALUES(v_sum),
+            v_n = v_n + VALUES(v_n),
+            v_max = GREATEST(v_max, VALUES(v_max)),
+            p50_sum = CASE WHEN VALUES(p50_sum) IS NULL THEN p50_sum ELSE COALESCE(p50_sum, 0) + VALUES(p50_sum) END,
+            p95 = GREATEST(COALESCE(p95, VALUES(p95)), COALESCE(VALUES(p95), p95)),
+            p99 = GREATEST(COALESCE(p99, VALUES(p99)), COALESCE(VALUES(p99), p99))
+    </insert>
+
+    <insert id="upsertSsid5m">
+        INSERT INTO gw_ssid_5m (cluster, bucket_time, stage, ssid, action, cnt) VALUES
+        <foreach collection="rows" item="r" separator=",">
+            (#{cluster}, #{r.bucketTime}, #{r.stage}, #{r.ssid}, #{r.action}, #{r.cnt})
+        </foreach>
+        ON DUPLICATE KEY UPDATE cnt = cnt + VALUES(cnt)
+    </insert>
+
+    <insert id="insertDirty">
+        INSERT INTO gw_metric_dirty (cluster, tbl, bucket_time, marked) VALUES
+        <foreach collection="buckets" item="b" separator=",">
+            (#{cluster}, #{tbl}, #{b}, #{marked})
+        </foreach>
+        ON DUPLICATE KEY UPDATE marked = VALUES(marked)
+    </insert>
+
+    <insert id="insertAlerts">
+        INSERT IGNORE INTO gw_metric_alert (cluster, ts, module, alert, metric, value, threshold, host, raw) VALUES
+        <foreach collection="rows" item="r" separator=",">
+            (#{cluster}, #{r.ts}, #{r.module}, #{r.alert}, #{r.metric}, #{r.value,jdbcType=DOUBLE},
+             #{r.threshold,jdbcType=DOUBLE}, #{host}, #{r.raw})
+        </foreach>
+    </insert>
+
+    <insert id="insertGaps">
+        INSERT IGNORE INTO gw_metric_gap (cluster, host, file, gap_from, gap_to, module, reason, reported_at) VALUES
+        <foreach collection="rows" item="r" separator=",">
+            (#{cluster}, #{host}, #{r.file}, #{r.gapFrom}, #{r.gapTo}, #{r.module}, #{r.reason}, #{reportedAt})
+        </foreach>
+    </insert>
+
+    <insert id="upsertAgent">
+        INSERT INTO gw_metric_agent (cluster, host, last_seen, version, lag_bytes, outbox_windows, retrying, last_error,
+                                     skipped_kv_lines, bad_lines, heartbeat)
+        VALUES (#{cluster}, #{a.host}, #{a.lastSeen}, #{a.version}, #{a.lagBytes}, #{a.outboxWindows}, #{a.retrying},
+                #{a.lastError}, #{a.skippedKvLines}, #{a.badLines}, #{a.heartbeat})
+        ON DUPLICATE KEY UPDATE
+            last_seen = VALUES(last_seen), version = VALUES(version), lag_bytes = VALUES(lag_bytes),
+            outbox_windows = VALUES(outbox_windows), retrying = VALUES(retrying), last_error = VALUES(last_error),
+            skipped_kv_lines = VALUES(skipped_kv_lines), bad_lines = VALUES(bad_lines), heartbeat = VALUES(heartbeat)
+    </insert>
+</mapper>

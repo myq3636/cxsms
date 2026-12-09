@@ -21,3 +21,16 @@
 !/tools/
 !/tools/**
 /tools/*/target/
+# 保留 portal（管理后台），见 portal/docs/Portal纳入git说明.md
+!/portal/
+!/portal/**
+!/portal/**/
+# 构建产物、IDE 文件、旧的源码压缩包（里面有带密码的配置）
+/portal/**/target/
+/portal/**/.settings/
+/portal/**/.classpath
+/portal/**/.project
+/portal/sms_portal.zip
+# 带密码的配置只留在本地，仓库里放同名的 .example
+/portal/quicklaunch-web/src/main/resources/config/application-*.properties
+/portal/quicklaunch-web/src/main/resources/config/thirdParty.properties

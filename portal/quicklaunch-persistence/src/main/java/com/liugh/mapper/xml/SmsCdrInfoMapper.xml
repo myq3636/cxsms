@@ -1,0 +1,151 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "http://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.liugh.mapper.SmsCdrInfoMapper">
+
+    <!-- 通用查询映射结果 -->
+    <resultMap id="BaseResultMap" type="com.liugh.entity.SmsCdrInfo">
+        <result column="id" property="id" />
+        <result column="filename" property="filename" />
+        <result column="batch" property="batch" />
+        <result column="ssid" property="ssid" />
+        <result column="file_line" property="fileLine" />
+        <result column="status" property="status" />
+        <result column="content" property="content" />
+        <result column="msisdn" property="msisdn" />
+        <result column="msg_id" property="msgId" />
+        <result column="province" property="province" />
+        <result column="city" property="city" />
+        <result column="timemark" property="timemark" />
+    </resultMap>
+
+    <!-- 通用查询结果列 -->
+    <sql id="Base_Column_List">
+        id, filename, batch, ssid, file_line AS fileLine, status, content, msisdn, msg_id AS msgId, province, city
+    </sql>
+    
+    <select id="queryMaxLine"  resultType="java.lang.Integer">
+        select Max(file_line) as file_line from sms_cdr_info where filename=#{filename}
+    </select>
+    
+    <select id="groupByCdrStatus"  resultType="Map">
+        select count(status) as count, status from sms_cdr_info where filename=#{filename} group by status
+    </select>
+    
+    <select id="selectPageByConditionCdr"  resultMap="BaseResultMap">
+        select c.* from sms_cdr_info c 
+        where 1=1
+        <if test="statusCode != -1 ">
+           and (c.status=#{statusCode})
+        </if>        
+        <if test="effectiveStartTime != null and effectiveStartTime != '' and effectiveEndTime != null and effectiveEndTime != '' ">
+            and c.timemark between FROM_UNIXTIME(#{effectiveStartTime,jdbcType=BIGINT}/1000) and FROM_UNIXTIME(#{effectiveEndTime,jdbcType=BIGINT}/1000)
+        </if> 
+        
+        <if test="ssid != 0 ">
+            and (c.ssid=#{ssid}) 
+        </if> 
+        
+        <if test="batch > 0 ">
+            and (c.batch=#{batch}) 
+        </if>       
+                 
+        <choose>
+                <when test="order==0">
+                     ORDER BY c.timemark Desc
+                </when>
+                <otherwise>
+                    ORDER BY c.timemark ASC
+                </otherwise>
+       </choose>
+    </select>
+    
+    <select id="selectAllByConditionCdr"  resultMap="BaseResultMap">
+        select c.* from sms_cdr_info c 
+        where 1=1
+        <if test="statusCode != -1 ">
+           and (c.status=#{statusCode})
+        </if>        
+        <if test="effectiveStartTime != null and effectiveStartTime != '' and effectiveEndTime != null and effectiveEndTime != '' ">
+            and c.timemark between FROM_UNIXTIME(#{effectiveStartTime,jdbcType=BIGINT}/1000) and FROM_UNIXTIME(#{effectiveEndTime,jdbcType=BIGINT}/1000)
+        </if> 
+        
+        <if test="ssid != 0 ">
+            and (c.ssid=#{ssid}) 
+        </if>        
+                 
+        <choose>
+                <when test="order==0">
+                     ORDER BY c.timemark Desc
+                </when>
+                <otherwise>
+                    ORDER BY c.timemark ASC
+                </otherwise>
+       </choose>
+    </select>
+    
+    
+    <select id="existTable" parameterType="String" resultType="Integer">  
+        select count(*)  
+        from information_schema.TABLES  
+        where LCASE(table_name)=#{tableName} 
+    </select>
+    
+    <update id="dropTable">  
+        DROP TABLE IF EXISTS ${tableName} 
+    </update>  
+    
+    <update id="createNewTable" parameterType="String">  
+        CREATE TABLE ${tableName} (
+			`id` INT(11) NOT NULL AUTO_INCREMENT,
+			`filename` VARCHAR(255) NULL DEFAULT '' COMMENT '上传文件',
+			`batch` INT(11) NOT NULL DEFAULT '0',
+			`ssid` INT(11) NOT NULL DEFAULT '0',
+			`file_line` INT(11) NOT NULL DEFAULT '0' COMMENT '第几行',
+			`status` INT(11) NOT NULL DEFAULT '0' COMMENT '0=已发送，1=失败，2=发送成功',
+			`content` VARCHAR(255) NOT NULL DEFAULT '',
+			`msisdn` VARCHAR(255) NULL DEFAULT '',
+			`msg_id` VARCHAR(50) NULL DEFAULT '',
+			`province` VARCHAR(50) NULL DEFAULT '',
+			`timemark` DATETIME NULL DEFAULT NULL,
+			`city` VARCHAR(50) NULL DEFAULT '',
+			`mobile_type` VARCHAR(50) NULL DEFAULT '',
+			PRIMARY KEY (`id`),
+			INDEX `Index 3` (`ssid`, `timemark`, `status`),
+			INDEX `status_batch_index` (`status`, `batch`),
+			INDEX `status_index` (`status`),
+			INDEX `batch_index` (`batch`),
+			INDEX `timemark_index` (`timemark`),
+			INDEX `Index 2` (`msisdn`, `filename`),
+			INDEX `msg_id_index` (`msg_id`),
+			INDEX `filename_status_index` (`filename`, `status`)
+		)
+		COLLATE='utf8_general_ci'
+		ENGINE=InnoDB; 
+    </update> 
+    
+    <insert id="insertCdr" >
+        insert into ${tableName}
+        (`filename`, `batch`, `ssid`, `file_line`, 
+        `status`, `content`, `msisdn`, `msg_id`, 
+        `province`, `timemark`, `city`, `mobile_type`)
+        values
+        (#{cdr.filename},
+			#{cdr.batch},
+			#{cdr.ssid},
+			#{cdr.fileLine},
+			#{cdr.status},
+			#{cdr.content},
+			#{cdr.msisdn},
+			#{cdr.msgId},
+			#{cdr.province},
+			#{cdr.timemark},
+			#{cdr.city},
+			#{cdr.mobileType}
+			)
+    </insert> 
+    
+    <update id="updateDRStatus">  
+        update sms_cdr_info set `status`=#{status} where `msg_id`=#{outMsgId} and `msisdn`=#{msisdn}
+    </update>
+
+</mapper>

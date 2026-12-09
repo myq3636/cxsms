@@ -1,0 +1,42 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "http://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.liugh.mapper.AdminInfoMapper">
+
+    <!-- 通用查询映射结果 -->
+    <resultMap id="BaseResultMap" type="com.liugh.entity.AdminInfo">
+        <id column="id" property="id" />
+        <result column="username" property="username" />
+        <result column="password" property="password" />
+        <result column="nickname" property="nickname" />
+        <result column="imgBase64" property="imgBase64" />
+        <result column="descrption" property="descrption" />
+        <result column="phone_number" property="phoneNumber" />
+        <result column="status" property="status" />
+        <result column="role" property="role" />
+        <result column="source" property="source" />
+        <result column="ssid" property="ssid" />
+    </resultMap>
+    
+    <resultMap id="selectAdminListResultMap" type="com.liugh.entity.AdminInfo">
+        <id column="id" property="id" />
+        <result column="username" property="username" />
+        <result column="password" property="password" />
+        <result column="nickname" property="nickname" />
+        <result column="imgBase64" property="imgBase64" />
+        <result column="descrption" property="descrption" />
+        <result column="phone_number" property="phoneNumber" />
+        <result column="status" property="status" />
+        <result column="credit" property="credit" />
+        <result column="ssid" property="ssid" />
+        <result column="source" property="source" />
+    </resultMap>
+
+    <!-- 通用查询结果列 -->
+    <sql id="Base_Column_List">
+        id, username, password, nickname, imgBase64, descrption, phone_number AS phoneNumber, status, role, source
+    </sql>
+
+    <select id="selectAdminList"  resultMap="selectAdminListResultMap">
+        select id, username, nickname, imgBase64, descrption, phone_number, status, credit, ssid, source from admin_info where role=0
+    </select>
+</mapper>

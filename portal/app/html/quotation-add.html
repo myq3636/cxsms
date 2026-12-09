@@ -1,0 +1,117 @@
+<!DOCTYPE html>
+<html>
+
+<head>
+    <meta charset="UTF-8">
+    <title>欢迎页面-X-admin2.0</title>
+    <meta name="renderer" content="webkit">
+    <meta http-equiv="X-UA-Compatible" content="IE=edge,chrome=1">
+    <meta name="viewport" content="width=device-width,user-scalable=yes, minimum-scale=0.4, initial-scale=0.8,target-densitydpi=low-dpi" />
+    <link rel="stylesheet" href="../styles/font.css">
+    <link rel="stylesheet" href="../styles/xadmin.css">
+    <link rel="stylesheet" href="../styles/formSelects-v4.css">
+	<link rel="stylesheet" href="../styles/soulTable.css">
+
+    <!-- build:js scripts/vendor/modernizr.js -->
+    <script src="../scripts/modernizr.js"></script>
+    <!-- endbuild -->
+    <script type="text/javascript" src="../lib/jquery.min.js"></script>
+    <script type="text/javascript" src="../lib/layui/layui.js" charset="utf-8"></script>
+    <!-- build:js ../scripts/xadmin.js -->
+    <script src="../scripts/xadmin.js"></script>
+	<!-- soulTable js-->
+	<script src="../scripts/soulTable.js"></script>
+	<script src="../scripts/tableChild.js"></script>
+    <script src="../scripts/excel.js"></script>	
+	<script src="../scripts/tableMerge.js"></script>
+    <!-- endbuild -->
+    <!-- 让IE8/9支持媒体查询，从而兼容栅格 -->
+    <!--[if lt IE 9]>
+      <script src="https://cdn.staticfile.org/html5shiv/r29/html5.min.js"></script>
+      <script src="https://cdn.staticfile.org/respond.js/1.4.2/respond.min.js"></script>
+    <![endif]-->
+</head>
+<style>
+    table th,
+    table td {
+        text-align: center !important;
+    }
+</style>
+
+<body>
+    <div class="layui-form layuimini-form">
+    <div class="layui-col-md12" style="margin-top:2px;">
+		<div class="layui-input-inline">
+			<label class="layui-form-label">客户</label>
+			<div class="layui-input-inline">
+				<select id="customer" name="customer" lay-filter="customer" lay-search=""></select>
+			</div>
+		</div>
+	</div>	
+	<div class="layui-col-md12">
+		<div class="layui-input-inline">
+			<label class="layui-form-label">国家</label>
+			<div class="layui-input-inline">
+				<select id="country" name="country" lay-filter="country" lay-search=""></select>
+			</div>
+		</div>
+	</div>
+	<div class="layui-col-md12" style="margin-top:2px;">
+		<div class="layui-input-inline">
+			<label class="layui-form-label">号码前缀</label>
+			<div class="layui-input-inline">
+				<input type="text" name="prefix" placeholder="号码前缀" value="" class="layui-input">
+			</div>
+		</div>
+	</div>
+	<div class="layui-col-md12" style="margin-top:2px;">
+		<div class="layui-input-inline">
+			<label class="layui-form-label">价格</label>
+			<div class="layui-input-inline">
+				<input type="text" name="price" placeholder="请输入目标价格" value="" class="layui-input">
+			</div>
+		</div>
+	</div>
+	<div class="layui-col-md12" style="margin-top:2px;">
+		<div class="layui-input-inline">
+			<label class="layui-form-label">通道</label>
+			<div class="layui-input-inline">
+				<select id="dc" name="dc" lay-filter="dc" lay-search=""></select>
+			</div>
+		</div>
+	</div>
+	<div class="layui-form-item">
+		  <label class="layui-form-label">供应商单价</label>
+		  <div class="layui-input-inline" style="width:50%;">
+			<input class="layui-input dcunit" name="dcunit" id="dcunit" disabled="disabled" style="width:49%; float: left;">
+		  </div>
+	</div>
+	<div class="layui-col-md12" style="margin-top:2px;">
+		<div class="layui-input-inline">
+			<label class="layui-form-label">利润</label>
+			<div class="layui-input-inline">
+				<input type="text" name="margin" placeholder="利润" value="" class="layui-input">
+			</div>
+		</div>
+	</div>
+	
+	<div class="layui-col-md12" style="margin-top:2px;">
+		<div class="layui-input-inline">
+			<label class="layui-form-label">比例</label>
+			<div class="layui-input-inline">
+				<input type="text" name="ratio" placeholder="比例" value="" class="layui-input">
+			</div>
+		</div>
+	</div>
+
+    <div class="layui-form-item">
+        <div class="layui-input-block">
+            <button class="layui-btn layui-btn-normal" lay-submit lay-filter="saveBtn">确认保存</button>
+        </div>
+    </div>
+</div>
+</body>
+</html>
+
+<script src="../scripts/quotation-add.js"></script>
+

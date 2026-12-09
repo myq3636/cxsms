@@ -1,0 +1,87 @@
+<!DOCTYPE html>
+<html>
+
+<head>
+    <meta charset="UTF-8">
+    <title>路由管理</title>
+    <meta name="renderer" content="webkit">
+    <meta http-equiv="X-UA-Compatible" content="IE=edge,chrome=1">
+    <meta name="viewport" content="width=device-width,user-scalable=yes, minimum-scale=0.4, initial-scale=0.8,target-densitydpi=low-dpi" />
+
+    <link rel="stylesheet" href="../styles/font.css">
+    <link rel="stylesheet" href="../styles/xadmin.css">
+    <link rel="stylesheet" href="../styles/formSelects-v4.css">
+
+    <!-- build:js scripts/vendor/modernizr.js -->
+    <script src="../scripts/modernizr.js"></script>
+    <!-- endbuild -->
+    <script type="text/javascript" src="../lib/jquery.min.js"></script>
+    <script type="text/javascript" src="../lib/layui/layui.js" charset="utf-8"></script>
+    <!-- build:js ../scripts/xadmin.js -->
+    <script src="../scripts/xadmin.js"></script>
+    <!-- endbuild -->
+    <!-- 让IE8/9支持媒体查询，从而兼容栅格 -->
+    <!--[if lt IE 9]>
+      <script src="https://cdn.staticfile.org/html5shiv/r29/html5.min.js"></script>
+      <script src="https://cdn.staticfile.org/respond.js/1.4.2/respond.min.js"></script>
+    <![endif]-->
+</head>
+<style>
+    .layui-table a { color: #00c1de; cursor: pointer; margin: 0 3px; }
+    table th, table td { text-align: center !important; }
+    .rv2-layer td { background: #f2f2f2; text-align: left !important; font-weight: bold; cursor: pointer; }
+    .rv2-g1 td { background: #fbfbfb; }
+    .rv2-bar { padding: 8px 0; color: #666; }
+</style>
+<body>
+    <div class="x-nav">
+        <span class="layui-breadcrumb"><a>我的桌面</a><a><cite>路由管理</cite></a></span>
+        <a class="layui-btn layui-btn-small" style="line-height:1.6em;margin-top:3px;float:right" href="javascript:location.replace(location.href);" title="刷新">
+            <i class="layui-icon" style="line-height:30px">ဂ</i></a>
+    </div>
+    <div class="x-body">
+        <div class="layui-tab layui-tab-brief" lay-filter="rv2Tabs">
+            <ul class="layui-tab-title">
+                <li class="layui-this">规则</li>
+                <li>通道反查</li>
+                <li>发布记录</li>
+            </ul>
+            <div class="layui-tab-content">
+                <div class="layui-tab-item layui-show">
+                    <form class="layui-form x-so" style="padding-top:10px">
+                        <div class="layui-inline"><label class="layui-form-label">文件</label>
+                            <div class="layui-input-inline" style="width:260px"><select id="file" lay-filter="file" lay-search=""></select></div></div>
+                        <div class="layui-inline"><label class="layui-form-label">国家</label>
+                            <div class="layui-input-inline"><select id="country" lay-search=""></select></div></div>
+                        <div class="layui-inline"><label class="layui-form-label">层</label>
+                            <div class="layui-input-inline" style="width:110px"><select id="layer"><option value=""></option><option value="sec">二次</option><option value="op">运营商</option><option value="main">普通</option></select></div></div>
+                        <div class="layui-inline"><label class="layui-form-label">级</label>
+                            <div class="layui-input-inline" style="width:110px"><select id="level"><option value=""></option></select></div></div>
+                        <div class="layui-inline"><label class="layui-form-label">通道</label>
+                            <div class="layui-input-inline"><select id="channel" lay-search=""></select></div></div>
+                        <div class="layui-inline"><label class="layui-form-label">发送方</label>
+                            <div class="layui-input-inline" style="width:140px"><input id="sender" class="layui-input"></div></div>
+                        <div style="margin-top:8px;padding-left:20px">
+                            <button class="layui-btn" lay-submit lay-filter="search"><i class="layui-icon">&#xe615;</i> 查询</button>
+                            <button type="button" class="layui-btn rv2-edit-only" id="add">新增规则</button>
+                            <button type="button" class="layui-btn layui-btn-warm rv2-edit-only" id="import">从网关导入</button>
+                            <button type="button" class="layui-btn layui-btn-danger rv2-edit-only" id="publish">预览并发布</button>
+                            <button type="button" class="layui-btn layui-btn-primary rv2-edit-only" id="syncUnit">同步价格</button>
+                        </div>
+                    </form>
+                    <div class="rv2-bar" id="bar">选择文件后查询</div>
+                    <table class="layui-table">
+                        <thead><tr><th>#</th><th>层 / 级</th><th>国家</th><th>分组</th><th>优先级</th><th>条件</th><th>通道（ssid）</th><th>客户价</th><th>通道价</th><th>模板</th><th>状态</th><th>操作</th></tr></thead>
+                        <tbody id="rows"></tbody>
+                    </table>
+                    <div id="pager"></div>
+                </div>
+                <div class="layui-tab-item" id="channelTab"></div>
+                <div class="layui-tab-item" id="historyTab"><p>选择文件后查看</p></div>
+            </div>
+        </div>
+    </div>
+</body>
+</html>
+<script src="../scripts/routing-v2-common.js"></script>
+<script src="../scripts/routing-v2.js"></script>

@@ -1,0 +1,84 @@
+<!DOCTYPE html>
+<html>
+
+<head>
+    <meta charset="UTF-8">
+    <title>欢迎页面-X-admin2.0</title>
+    <meta name="renderer" content="webkit">
+    <meta http-equiv="X-UA-Compatible" content="IE=edge,chrome=1">
+    <meta name="viewport" content="width=device-width,user-scalable=yes, minimum-scale=0.4, initial-scale=0.8,target-densitydpi=low-dpi" />
+    <link rel="stylesheet" href="../styles/font.css">
+    <link rel="stylesheet" href="../styles/xadmin.css">
+    <link rel="stylesheet" href="../styles/formSelects-v4.css">
+
+    <!-- build:js scripts/vendor/modernizr.js -->
+    <script src="../scripts/modernizr.js"></script>
+    <!-- endbuild -->
+    <script type="text/javascript" src="../lib/jquery.min.js"></script>
+    <script type="text/javascript" src="../lib/layui/layui.js" charset="utf-8"></script>
+    <!-- build:js ../scripts/xadmin.js -->
+    <script src="../scripts/xadmin.js"></script>
+    <!-- endbuild -->
+    <!-- 让IE8/9支持媒体查询，从而兼容栅格 -->
+    <!--[if lt IE 9]>
+      <script src="https://cdn.staticfile.org/html5shiv/r29/html5.min.js"></script>
+      <script src="https://cdn.staticfile.org/respond.js/1.4.2/respond.min.js"></script>
+    <![endif]-->
+</head>
+<style>
+    .layui-field-box .layui-table a {
+        color: #00c1de;
+        cursor: pointer;
+    }
+</style>
+
+<body>
+    <div class="x-body">
+        <div class="layui-row">
+            <form class="layui-form" enctype="multipart/form-data" id="uploadForm">
+                <div class="layui-form-item">
+                    <label class="layui-form-label">选择版本</label>
+                    <button type="button" class="layui-btn layui-btn-primary" id="upload">
+                            <i class="layui-icon">&#xe67c;</i><span id="file-preview" style="line-height: 38px;">本地选择</span>
+                    </button>
+                    <div id="background" class="background" style="display: none; "></div>
+                    <div id="progressBar" class="progressBar" style="display: none; ">文件加载中，请稍等...</div>
+
+                </div>
+
+                <div class="layui-form-item">
+                    <label class="layui-form-label">版本号</label>
+                    <div class="layui-input-inline">
+                        <input name="version" placeholder="请输入版本号..." type="text" lay-verify="required" class="layui-input">
+                    </div>
+                    <div class="layui-form-mid layui-word-aux">格式如1.1，其它格式均为无效</div>
+                </div>
+                <div class="layui-form-item">
+                    <label class="layui-form-label">版本号</label>
+                    <div class="layui-input-inline" style="width: 400px;">
+                        <textarea lay-verify="required" name="description" placeholder="请输入版本描述" class="layui-textarea"></textarea>
+                    </div>
+                </div>
+                <div class="layui-form-item">
+                    <div class="layui-input-block">
+                        <button class="layui-btn" id="upload-button" lay-submit lay-filter="uploadVersion">提交</button>
+                    </div>
+                </div>
+
+            </form>
+            <!-- <form id="uploadForm" enctype="multipart/form-data">
+                <input id="file" type="file" name="file" />
+                <input id="version" type="text" name="version" />
+                <input id="description" type="text" name="description" />
+                <input id="uploader" type="text" name="uploader" value="admin" />
+                <p></p>
+                <button id="uploadBtn" type="button">upload</button>
+            </form> -->
+        </div>
+    </div>
+</body>
+
+</html>
+<!-- build:js ../scripts/version_control.js -->
+<script src="../scripts/version_control.js"></script>
+<!-- endbuild -->

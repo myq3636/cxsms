@@ -1,0 +1,264 @@
+<!doctype html>
+<html lang="en">
+
+<head>
+    <meta charset="UTF-8">
+    <title>SMS</title>
+    <meta name="renderer" content="webkit|ie-comp|ie-stand">
+    <meta http-equiv="X-UA-Compatible" content="IE=edge,chrome=1">
+    <meta name="viewport" content="width=device-width,user-scalable=yes, minimum-scale=0.4, initial-scale=0.8,target-densitydpi=low-dpi" />
+    <meta http-equiv="Cache-Control" content="no-siteapp" />
+    <link rel="stylesheet" href="./styles/font.css">
+    <link rel="stylesheet" href="./styles/xadmin.css">
+    <link rel="stylesheet" href="./styles/formSelects-v4.css">
+
+    <!-- build:js scripts/vendor/modernizr.js -->
+    <script src="scripts/modernizr.js"></script>
+    <!-- endbuild -->
+    <script type="text/javascript" src="./lib/jquery.min.js"></script>
+    <script type="text/javascript" src="./lib/layui/layui.js" charset="utf-8"></script>
+    <!-- build:js ./scripts/xadmin.js -->
+    <script src="./scripts/xadmin.js"></script>
+    <!-- endbuild -->
+
+</head>
+
+<body class="login-bg">
+
+    <div class="login layui-anim layui-anim-up">
+        <div class="message">SMS-管理登录</div>
+        <div id="darkbannerwrap"></div>
+
+        <form method="post" class="layui-form" id="password-stage">
+            <input name="username" placeholder="用户名" type="text" lay-verify="required" class="layui-input username">
+            <hr class="hr15">
+            <input name="password" lay-verify="required" placeholder="密码" type="password" class="layui-input">
+            <hr class="hr15">
+            <input value="登录" lay-submit lay-filter="login" style="width:100%;" type="submit">
+            <hr class="hr20">
+        </form>
+
+        <div id="email-code-stage" style="display:none;">
+            <p id="mfa-preview-note" style="display:none;color:#999;font-size:12px;line-height:20px;margin:0 0 10px;">这是邮箱二次验证界面预览，不会发送邮件或提交验证码。</p>
+            <p style="line-height:24px;margin:0 0 15px;">验证码已发送到 <strong id="masked-email"></strong>，5分钟内有效。</p>
+            <input id="email-code" placeholder="输入8位邮箱验证码" type="text" inputmode="numeric" autocomplete="one-time-code" maxlength="8" class="layui-input">
+            <hr class="hr15">
+            <button id="verify-email-code" class="layui-btn" style="width:100%;">验证并登录</button>
+            <hr class="hr15">
+            <button id="resend-email-code" class="layui-btn layui-btn-primary" style="width:100%;" disabled>重新发送（60秒）</button>
+            <button id="back-to-password" type="button" class="layui-btn layui-btn-primary" style="width:100%;margin-top:10px;">返回修改账号</button>
+            <hr class="hr20">
+        </div>
+
+        <div>
+            <button class="layui-btn layui-btn-primary" style="width:30%;" onclick="x_admin_show('注册','./html/register.html',600, 600)"></i>注册</button>
+            <a class="forget-password" style="float: right;margin-top: 10px;cursor: pointer;" href="./html/update-password.html?username=144@qq.com&shortcode=bqAJF3&userType=2">忘记密码</a>
+        </div>
+    </div>
+
+    <script>
+        $(function() {
+            var loginChallengeId = null;
+            var resendTimer = null;
+            var isMfaPreview = /(?:\?|&)mfaPreview=1(?:&|$)/.test(window.location.search);
+
+            function showMessage(message, icon) {
+                layer.msg(message || '请求失败！', { icon: icon || 2 });
+            }
+
+            function startResendCountdown(seconds) {
+                var remaining = seconds || 60;
+                var button = $('#resend-email-code');
+                if (resendTimer) {
+                    clearInterval(resendTimer);
+                }
+                button.prop('disabled', true).text('重新发送（' + remaining + '秒）');
+                resendTimer = setInterval(function() {
+                    remaining -= 1;
+                    if (remaining <= 0) {
+                        clearInterval(resendTimer);
+                        resendTimer = null;
+                        button.prop('disabled', false).text('重新发送验证码');
+                    } else {
+                        button.text('重新发送（' + remaining + '秒）');
+                    }
+                }, 1000);
+            }
+
+            function completeLogin(data) {
+                if (!data || !data.token || !data.adminInfo) {
+                    showMessage('登录验证响应无效，请重新登录');
+                    return;
+                }
+                localStorage.setItem('token', data.token);
+                localStorage.setItem('username', data.adminInfo.username || $('.username').val());
+                localStorage.setItem('userType', data.adminInfo.role);
+                location.href = './html/desktop.html?nickname=' + encodeURIComponent(data.adminInfo.nickname || '');
+            }
+
+            if (isMfaPreview) {
+                $('.message').text('SMS-邮箱二次验证预览');
+                $('#password-stage').hide();
+                $('#email-code-stage').show();
+                $('#mfa-preview-note').show();
+                $('#masked-email').text('a***@example.com');
+                $('#verify-email-code').prop('disabled', true).text('验证并登录（预览）');
+                $('#resend-email-code').prop('disabled', true).text('重新发送验证码（预览）');
+                $('#back-to-password').text('返回密码登录页');
+            }
+
+            layui.use(['form'], function() {
+                var form = layui.form;
+                form.on('submit(login)', function(data) {
+                    localStorage.removeItem('token');
+                    localStorage.removeItem('username');
+                    localStorage.removeItem('userType');
+                    $.ajax({
+                        type: "POST",
+                        url: globalHost +'/api/v1/admin/admin/login',
+                        data: JSON.stringify(data.field),
+                        dataType: 'json',
+                        headers: {
+                            "Content-Type": "application/json;charset=utf-8",
+                        },
+                        success: function(res) {
+                            if (res.code === 200) {
+                                loginChallengeId = res.data && res.data.challengeId;
+                                if (!loginChallengeId || !res.data.email) {
+                                    showMessage('登录验证响应无效，请重新登录');
+                                    return;
+                                }
+                                $('#masked-email').text(res.data.email);
+                                $('#email-code').val('');
+                                $('#password-stage').hide();
+                                $('#email-code-stage').show();
+                                startResendCountdown(res.data.resendAfterSeconds);
+                            } else {
+                                showMessage(res.message);
+                            }
+                        },
+                        error: function(err) {
+                            showMessage('请求失败！', 1);
+                        }
+                    })
+                    return false;
+                });
+            });
+
+            $('#verify-email-code').on('click', function() {
+                var code = $.trim($('#email-code').val());
+                if (!loginChallengeId) {
+                    showMessage('登录验证已过期，请重新登录');
+                    return;
+                }
+                if (!/^\d{8}$/.test(code)) {
+                    showMessage('请输入8位数字验证码', 0);
+                    return;
+                }
+                var button = $(this).prop('disabled', true);
+                $.ajax({
+                    type: 'POST',
+                    url: globalHost + '/api/v1/admin/admin/login/verify',
+                    data: JSON.stringify({ challengeId: loginChallengeId, code: code }),
+                    dataType: 'json',
+                    headers: { 'Content-Type': 'application/json;charset=utf-8' },
+                    success: function(res) {
+                        if (res.code === 200) {
+                            loginChallengeId = null;
+                            completeLogin(res.data);
+                        } else {
+                            showMessage(res.message);
+                        }
+                    },
+                    error: function() {
+                        showMessage('请求失败！', 1);
+                    },
+                    complete: function() {
+                        button.prop('disabled', false);
+                    }
+                });
+            });
+
+            $('#resend-email-code').on('click', function() {
+                if (!loginChallengeId) {
+                    showMessage('登录验证已过期，请重新登录');
+                    return;
+                }
+                var button = $(this).prop('disabled', true);
+                $.ajax({
+                    type: 'POST',
+                    url: globalHost + '/api/v1/admin/admin/login/resend',
+                    data: JSON.stringify({ challengeId: loginChallengeId }),
+                    dataType: 'json',
+                    headers: { 'Content-Type': 'application/json;charset=utf-8' },
+                    success: function(res) {
+                        if (res.code === 200) {
+                            startResendCountdown(res.data && res.data.resendAfterSeconds);
+                            $('#email-code').val('').focus();
+                            showMessage('验证码已重新发送', 1);
+                        } else {
+                            showMessage(res.message);
+                            button.prop('disabled', false);
+                        }
+                    },
+                    error: function() {
+                        showMessage('请求失败！', 1);
+                        button.prop('disabled', false);
+                    }
+                });
+            });
+
+            $('#back-to-password').on('click', function() {
+                loginChallengeId = null;
+                if (resendTimer) {
+                    clearInterval(resendTimer);
+                    resendTimer = null;
+                }
+                $('#email-code').val('');
+                $('#email-code-stage').hide();
+                $('#password-stage').show();
+            });
+        })
+        $('.forget-password').click(function() {
+            if ($('.username')[0].value) {
+                layer.confirm('将发送重置密码链接至你的邮箱内，确认重置密码吗？', function(index) {
+                    $.ajax({
+                        type: 'POST',
+                        url: 'http://47.244.51.143:8080/api/v1/admin/admin/forgetpassword',
+                        data: JSON.stringify({
+                            username: $('.username')[0].value
+                        }),
+                        dataType: 'json',
+                        headers: {
+                            'Content-Type': 'application/json;charset=utf-8'
+                        },
+                        success: function(res) {
+                            if (res.code === 200) {
+                                layer.msg(res.message, {
+                                    icon: 1,
+                                    time: 1000
+                                });
+                            } else {
+                                layer.alert('发送失败！', {
+                                    icon: 2
+                                })
+                            }
+                        },
+                        error: function(err) {
+                            layer.alert('发送失败！', {
+                                icon: 2
+                            })
+                        }
+                    })
+                });
+            } else {
+                layer.msg('我们将根据你用户名所使用的邮箱发送链接，请填写用户名！', {
+                    icon: 1
+                });
+            }
+        })
+    </script>
+
+</body>
+
+</html>

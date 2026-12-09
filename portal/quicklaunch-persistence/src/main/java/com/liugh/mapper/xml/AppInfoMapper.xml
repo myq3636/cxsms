@@ -1,0 +1,35 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "http://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.liugh.mapper.AppInfoMapper">
+
+    <!-- 通用查询映射结果 -->
+    <resultMap id="BaseResultMap" type="com.liugh.entity.AppInfo">
+        <id column="id" property="id" />
+        <result column="app_name" property="appName" />
+        <result column="app_desc" property="appDesc" />
+        <result column="total_click_number" property="totalClickNumber" />
+        <result column="user_id" property="userId" />
+    </resultMap>
+    
+    <resultMap id="selectResultMap" type="com.liugh.entity.AppInfo">
+        <result column="app_name" property="appName" />
+        <result column="app_desc" property="appDesc" />
+        <result column="total_click_number" property="totalClickNumber" />
+    </resultMap>
+    
+    <resultMap id="selectTotalNumber" type="com.liugh.entity.AppInfo">
+        <result column="app_name" property="appName" />
+        <result column="app_total_count" property="appTotalCount" />
+    </resultMap>
+
+    <!-- 通用查询结果列 -->
+    <sql id="Base_Column_List">
+        id, app_name AS appName, app_desc AS appDesc, total_click_number AS totalClickNumber, user_id AS userId
+    </sql>
+    <select id="selectAppInfo"  resultMap="selectResultMap">
+        select a.id,a.app_name, a.app_desc, a.total_click_number from app_info a where a.user_id=#{uid}
+    </select>
+    <select id="selectAppClickNumber"  resultMap="selectTotalNumber">
+        select a.app_name, sum(a.total_click_number) as app_total_count from app_info a group by a.app_name
+    </select>
+</mapper>

@@ -1,0 +1,266 @@
+/*
+ * 新版路由页面共用（docs/Portal新版路由页面设计.md）：接口、客户 / 通道 / 国家 / 单价、预览并发布、从网关导入、发布记录、通道反查。
+ * routing-v2.js（规则页面）和 number-routing-v2.js（号码路由页面）都用它。
+ */
+var RV2 = (function () {
+    var base = { customers: [], dc: [], countries: [], prices: [], byCode: {}, dcByName: {} };
+
+    function api(method, path, data, ok, fail) {
+        var opt = {
+            type: method,
+            url: globalHost + '/api/v1/admin/routing2' + path,
+            dataType: 'json',
+            headers: { 'Content-Type': 'application/json;charset=utf-8', 'Authorization': localStorage.getItem('token') },
+            success: function (res) {
+                if (res.code === 200) {
+                    ok(res.data, res);
+                } else if (fail) {
+                    fail(res.message);
+                } else {
+                    layer.alert(res.message || '操作失败', { icon: 2 });
+                }
+            },
+            error: function () {
+                if (fail) fail('请求失败'); else layer.alert('请求失败', { icon: 2 });
+            }
+        };
+        if (method === 'GET') {
+            opt.data = data;
+        } else {
+            opt.data = JSON.stringify(data || {});
+        }
+        $.ajax(opt);
+    }
+
+    function get(url, ok) {
+        $.ajax({
+            type: 'GET', url: globalHost + url, dataType: 'json',
+            headers: { 'Content-Type': 'application/json;charset=utf-8', 'Authorization': localStorage.getItem('token') },
+            success: function (res) { if (res.code === 200) ok(res.data); },
+            error: function () { layer.alert('读取失败：' + url, { icon: 2 }); }
+        });
+    }
+
+    /** 客户、通道、国家、单价（和旧页面同样的接口） */
+    function loadBase(done) {
+        var n = 3;
+        function one() { if (--n === 0) done(base); }
+        get('/api/v1/admin/customer/list', function (d) {
+            base.customers = d.customer || [];
+            base.dc = d.dc || [];
+            for (var i = 0; i < base.dc.length; i++) base.dcByName[base.dc[i].customerName] = base.dc[i];
+            one();
+        });
+        get('/api/v1/admin/country/list', function (d) {
+            base.countries = d.country || [];
+            for (var i = 0; i < base.countries.length; i++) {
+                var c = base.countries[i];
+                if (!base.byCode[c.countryCode]) base.byCode[c.countryCode] = c;
+            }
+            one();
+        });
+        get('/api/v1/admin/unit/showprice?ssid=0', function (d) { base.prices = d || []; one(); });
+    }
+
+    function price(ssid, cc) {
+        for (var i = 0; i < base.prices.length; i++) {
+            var p = base.prices[i];
+            if (String(p.ssid) === String(ssid) && String(p.countryCode) === String(cc)) return p.unitPrice;
+        }
+        return '';
+    }
+
+    function countryName(cc) {
+        var c = base.byCode[cc];
+        return c ? c.name : cc;
+    }
+
+    function esc(s) {
+        if (s === null || s === undefined) return '';
+        return String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+    }
+
+    function statusColor(t) {
+        if (!t) return '';
+        if (t.indexOf('生效') === 0 && t.indexOf('未') < 0 && t.indexOf('部分') < 0) return 'color:#009688';
+        if (t.indexOf('待') >= 0) return 'color:#FFB800';
+        return 'color:#FF5722';
+    }
+
+    /** 各 Core 的加载结果一行 */
+    function coreLine(cores) {
+        if (!cores || !cores.length) return '没有 Core 的加载记录';
+        var s = [];
+        for (var i = 0; i < cores.length; i++) {
+            var c = cores[i];
+            var ok = c.result === 'ok';
+            s.push('<span style="' + (ok ? 'color:#009688' : 'color:#FF5722') + '">' + esc(c.module) + ' ' + esc(c.result || '-') +
+                (c.failed ? '（失败：' + esc(c.failed) + '）' : '') + '</span> ' + esc(c.loadedAt || ''));
+        }
+        return s.join(' · ');
+    }
+
+    // ---- 预览并发布（5.3、6.3）----
+
+    function lines(arr, color) {
+        var s = '';
+        for (var i = 0; i < arr.length; i++) s += '<div style="color:' + color + ';white-space:pre-wrap;word-break:break-all">' + (color === '#FF5722' ? '- ' : '+ ') + esc(arr[i]) + '</div>';
+        return s;
+    }
+
+    function publishFlow(file, after) {
+        var load = layer.load(1);
+        api('GET', '/preview', { file: file }, function (p) {
+            layer.close(load);
+            var h = '<div style="padding:15px;font-size:13px">';
+            h += '<p>变更：新增 ' + p.added + ' · 修改 ' + p.modified + ' · 删除 ' + p.deleted + '</p>';
+            if (p.problems && p.problems.length) {
+                h += '<p style="color:#FF5722;margin-top:8px">不能发布，先改正：</p>';
+                for (var i = 0; i < p.problems.length; i++) h += '<div style="color:#FF5722">· ' + esc(p.problems[i]) + '</div>';
+                layer.open({ type: 1, title: '发布 ' + file, area: ['800px', '500px'], content: h + '</div>' });
+                return;
+            }
+            for (var j = 0; j < (p.costAlerts || []).length; j++) h += '<p style="color:#FF5722">⚠ 成本高于报价：' + esc(p.costAlerts[j]) + '</p>';
+            if (p.manualChange) h += '<p style="color:#FF5722">⚠ 网关上的文件在上次发布后被手工改过。建议先“从网关导入”；仍要发布需确认覆盖。</p>';
+            if (p.firstPublish) h += '<p style="color:#FF5722">⚠ 网关上已有这个文件、这里还没发布过。建议先“从网关导入”；发布会覆盖（原文件先备份为 .bak.时间）。</p>';
+            if (p.opFile) h += '<p style="color:#FFB800">旧的 _OP_routingInfo.cfg 会改名为 .bak（它的规则要先导入到这里和号码路由页面）。</p>';
+            if (p.mainHasNumbers) h += '<p style="color:#FFB800">客户文件里的 A2PNumberRouting 会去掉（号码路由以号码文件为准）。</p>';
+            h += '<p style="margin-top:8px">差异（左边红色：网关在用、将去掉；绿色：将新增）：</p>';
+            h += '<div style="border:1px solid #e6e6e6;padding:8px;max-height:260px;overflow:auto;font-family:monospace">' +
+                (p.removedLines.length || p.addedLines.length ? lines(p.removedLines, '#FF5722') + lines(p.addedLines, '#009688') : '没有差异') + '</div>';
+            if (p.manualChange || p.firstPublish) {
+                h += '<p style="margin-top:8px"><label><input type="checkbox" id="rv2Force"> 确认覆盖网关上的文件</label></p>';
+            }
+            h += '</div>';
+            layer.open({
+                type: 1, title: '发布 ' + file, area: ['900px', '600px'], content: h, btn: ['确认发布', '取消'],
+                yes: function (idx) {
+                    var force = $('#rv2Force').is(':checked');
+                    if ((p.manualChange || p.firstPublish) && !force) {
+                        layer.msg('请先勾选“确认覆盖网关上的文件”，或先从网关导入');
+                        return;
+                    }
+                    layer.close(idx);
+                    doPublish(file, p.baseMd5, force, after);
+                }
+            });
+        });
+    }
+
+    function doPublish(file, baseMd5, force, after) {
+        var load = layer.load(1);
+        api('POST', '/publish', { file: file, baseMd5: baseMd5, force: force }, function (r) {
+            layer.close(load);
+            if (r.error) {
+                layer.alert(esc(r.error), { icon: 2 });
+                return;
+            }
+            var box = layer.open({ type: 1, title: '发布进度', area: ['600px', '360px'], closeBtn: 0,
+                content: '<div id="rv2Progress" style="padding:15px;white-space:pre-wrap">已上传，已发送 RELOAD_ROUTING，等各 Core 加载（最多 40 秒）……</div>' });
+            var poll = setInterval(function () {
+                api('GET', '/publish/status', { id: r.id }, function (s) {
+                    if (s.result && s.result !== 'running') {
+                        clearInterval(poll);
+                        var text = { ok: '发布成功，各 Core 已加载', failed: '加载失败：网关保留这个文件原来的规则，改正后再发布', timeout: '超时：有 Core 还没加载', unknown: '已上传并 reload，但没有 Core 的加载记录，未确认' }[s.result] || s.result;
+                        $('#rv2Progress').text(text + '\n\n' + (s.detail || ''));
+                        layer.close(box);
+                        layer.open({ type: 1, title: '发布结果', area: ['640px', '380px'],
+                            content: '<div style="padding:15px;white-space:pre-wrap;' + (s.result === 'ok' ? 'color:#009688' : 'color:#FF5722') + '">' + esc(text) + '</div><div style="padding:0 15px;white-space:pre-wrap">' + esc(s.detail || '') + '</div>',
+                            end: after });
+                    }
+                }, function () { });
+            }, 2000);
+        });
+    }
+
+    // ---- 从网关导入（第 8 节）----
+
+    function importFlow(file, after) {
+        var load = layer.load(1);
+        api('POST', '/import', { file: file, confirm: false }, function (p) {
+            layer.close(load);
+            var h = '<div style="padding:15px;font-size:13px"><p>网关在用的内容转成 ' + p.rules.length + ' 条规则，导入后<b>替换这里这个文件的全部规则</b>（都是待发布）。</p>';
+            for (var i = 0; i < p.notes.length; i++) h += '<div>· ' + esc(p.notes[i]) + '</div>';
+            if (p.problems.length) {
+                h += '<p style="color:#FF5722;margin-top:8px">导入后要先改正这些才能发布：</p>';
+                for (var j = 0; j < p.problems.length; j++) h += '<div style="color:#FF5722">· ' + esc(p.problems[j]) + '</div>';
+            }
+            h += '<table class="layui-table" style="margin-top:8px"><tr><th>配置</th><th>分组 / 号码</th><th>优先级</th><th>通道</th><th>条件</th></tr>';
+            for (var k = 0; k < Math.min(p.rules.length, 300); k++) {
+                var r = p.rules[k];
+                h += '<tr><td>' + esc(r.layer + ' ' + r.level) + '</td><td>' + esc(r.layer === 'number' ? (r.numberCount + ' 个号码') : r.groupKeys) + '</td><td>' + esc(r.priority) +
+                    '</td><td>' + esc(r.relay) + '</td><td>' + esc([r.sender, r.keywordId, r.excludeSender].join(' ')) + '</td></tr>';
+            }
+            h += '</table></div>';
+            layer.open({
+                type: 1, title: '从网关导入 ' + file, area: ['900px', '600px'], content: h, btn: ['确认导入', '取消'],
+                yes: function (idx) {
+                    api('POST', '/import', { file: file, confirm: true }, function (r) {
+                        layer.close(idx);
+                        if (r.error) layer.alert(esc(r.error), { icon: 2 });
+                        else layer.msg('已导入 ' + r.imported + ' 条，检查后发布', { icon: 1 });
+                        after();
+                    });
+                }
+            });
+        });
+    }
+
+    // ---- 发布记录（5.6）----
+
+    function historyTab(file, $box, canEdit, after) {
+        api('GET', '/history', { file: file }, function (rows) {
+            var h = '<table class="layui-table"><tr><th>时间</th><th>人</th><th>结果</th><th>说明</th><th>操作</th></tr>';
+            for (var i = 0; i < rows.length; i++) {
+                var r = rows[i];
+                h += '<tr><td>' + esc(r.publishedAt ? new Date(r.publishedAt).toLocaleString() : '') + '</td><td>' + esc(r.publishedBy) + '</td><td style="' +
+                    (r.result === 'ok' ? 'color:#009688' : 'color:#FF5722') + '">' + esc(r.result) + '</td><td style="white-space:pre-wrap;text-align:left !important">' + esc(r.detail) +
+                    '</td><td><a class="rv2Text" data-id="' + r.id + '">查看文件</a>' + (canEdit ? ' <a class="rv2Rollback" data-id="' + r.id + '">回滚到这一版</a>' : '') + '</td></tr>';
+            }
+            $box.html(h + '</table>' + (rows.length ? '' : '<p>还没有发布记录</p>'));
+            $box.find('.rv2Text').on('click', function () {
+                api('GET', '/history/text', { id: $(this).data('id') }, function (t) {
+                    layer.open({ type: 1, title: '发布 #' + t.id, area: ['900px', '600px'],
+                        content: '<pre style="padding:10px;white-space:pre-wrap;word-break:break-all">' + esc(t.text) + '</pre>' });
+                });
+            });
+            $box.find('.rv2Rollback').on('click', function () {
+                var id = $(this).data('id');
+                layer.confirm('用这次发布的文件替换现在的全部规则（都标为待发布，再发布才生效）？', function (idx) {
+                    api('POST', '/rollback', { id: id }, function () { layer.close(idx); layer.msg('已回滚为待发布', { icon: 1 }); after(); });
+                });
+            });
+        });
+    }
+
+    // ---- 通道反查（5.5）----
+
+    function channelTab($box) {
+        var opts = '<option value=""></option>';
+        for (var i = 0; i < base.dc.length; i++) opts += '<option value="' + esc(base.dc[i].customerName) + '">' + esc(base.dc[i].customerName) + ' (' + esc(base.dc[i].ssid) + ')</option>';
+        $box.html('<form class="layui-form"><div class="layui-inline"><label class="layui-form-label">通道</label><div class="layui-input-inline"><select id="rv2Ch" lay-filter="rv2Ch" lay-search="">' +
+            opts + '</select></div></div></form><div id="rv2ChOut" style="margin-top:10px"></div>');
+        layui.form.render();
+        layui.form.on('select(rv2Ch)', function (d) {
+            if (!d.value) return;
+            api('GET', '/channel', { name: d.value }, function (r) {
+                var all = (r.routing || []).concat(r.routingNumber || []);
+                var h = '<p>' + all.length + ' 个文件使用通道 ' + esc(d.value) + '</p><table class="layui-table"><tr><th>文件</th><th>ssid</th><th>规则数</th><th></th></tr>';
+                for (var i = 0; i < all.length; i++) {
+                    h += '<tr><td>' + esc(all[i].customer) + '</td><td>' + esc(all[i].ssid) + '</td><td>' + esc(all[i].routes) + '</td><td><a class="rv2ChRoutes" data-c="' + esc(all[i].customer) + '">明细</a></td></tr>';
+                }
+                $('#rv2ChOut').html(h + '</table>');
+                $('#rv2ChOut .rv2ChRoutes').on('click', function () {
+                    var c = $(this).data('c');
+                    api('GET', '/channel/routes', { name: d.value, customer: c }, function (routes) {
+                        layer.open({ type: 1, title: c + ' 使用 ' + d.value, area: ['800px', '500px'],
+                            content: '<pre style="padding:10px;white-space:pre-wrap;word-break:break-all">' + esc(JSON.stringify(routes, null, 2)) + '</pre>' });
+                    });
+                });
+            });
+        });
+    }
+
+    return { base: base, api: api, loadBase: loadBase, price: price, countryName: countryName, esc: esc, statusColor: statusColor,
+        coreLine: coreLine, publishFlow: publishFlow, importFlow: importFlow, historyTab: historyTab, channelTab: channelTab };
+})();

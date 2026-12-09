@@ -1,0 +1,30 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "http://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.liugh.mapper.CustomerInfoMapper">
+
+    <!-- 通用查询映射结果 -->
+    <resultMap id="BaseResultMap" type="com.liugh.entity.CustomerInfo">
+        <result column="id" property="id" />
+        <result column="ssid" property="ssid" />
+        <result column="customer_name" property="customerName" />
+        <result column="role" property="role" />
+        <result column="cname" property="cname" />
+        <result column="ename" property="ename" />
+        <result column="valid" property="valid" />
+        <result column="site" property="site" />
+    </resultMap>
+
+    <!-- 通用查询结果列 -->
+    <sql id="Base_Column_List">
+        id, ssid, customer_name AS customerName, role, ename, cname, valid
+    </sql>
+    
+    <select id="selectCustomerList"  resultMap="BaseResultMap">
+        select * from customer_info where valid=1;
+    </select>
+    
+    <select id="selectCustomerListBySite"  resultMap="BaseResultMap">
+        select * from customer_info where valid=1 and site=#{site};
+    </select>
+
+</mapper>

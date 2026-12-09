@@ -1,0 +1,163 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "http://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.liugh.mapper.GwMetricQueryMapper">
+
+    <!-- ============================================================ rollup -->
+
+    <select id="selectDirty" resultType="com.liugh.entity.gwmetrics.GwRows$Dirty">
+        SELECT bucket_time AS bucketTime, marked FROM gw_metric_dirty
+        WHERE cluster = #{cluster} AND tbl = #{tbl} ORDER BY bucket_time LIMIT #{limit}
+    </select>
+
+    <delete id="deleteDirty">
+        DELETE FROM gw_metric_dirty WHERE cluster = #{cluster} AND tbl = #{tbl} AND bucket_time = #{bucketTime} AND marked = #{marked}
+    </delete>
+
+    <!-- the destination bucket rewritten from the source buckets in [from, to): running it again gives the same -->
+    <insert id="rollupMetrics">
+        INSERT INTO ${dst} (cluster, bucket_time, module, metric, kind, v_sum, v_n, v_max, p50_sum, p95, p99)
+        SELECT cluster, #{from}, module, metric, MAX(kind), SUM(v_sum), SUM(v_n), MAX(v_max), SUM(p50_sum), MAX(p95), MAX(p99)
+        FROM ${src}
+        WHERE cluster = #{cluster} AND bucket_time &gt;= #{from} AND bucket_time &lt; #{to}
+        GROUP BY cluster, module, metric
+        ON DUPLICATE KEY UPDATE kind = VALUES(kind), v_sum = VALUES(v_sum), v_n = VALUES(v_n), v_max = VALUES(v_max),
+            p50_sum = VALUES(p50_sum), p95 = VALUES(p95), p99 = VALUES(p99)
+    </insert>
+
+    <insert id="rollupSsid">
+        INSERT INTO ${dst} (cluster, bucket_time, stage, ssid, action, cnt)
+        SELECT cluster, #{from}, stage, ssid, action, SUM(cnt)
+        FROM ${src}
+        WHERE cluster = #{cluster} AND bucket_time &gt;= #{from} AND bucket_time &lt; #{to}
+        GROUP BY cluster, stage, ssid, action
+        ON DUPLICATE KEY UPDATE cnt = VALUES(cnt)
+    </insert>
+
+    <!-- ============================================================ cleanup -->
+
+    <delete id="deleteOlder">
+        DELETE FROM ${table} WHERE ${column} &lt; #{cutoff} LIMIT #{limit}
+    </delete>
+
+    <delete id="deleteAlertsOlder">
+        DELETE FROM gw_metric_alert WHERE ts &lt; #{cutoffMs} LIMIT #{limit}
+    </delete>
+
+    <!-- ============================================================ queries -->
+
+    <sql id="bucketExpr">
+        <choose>
+            <when test="byDay">DATE(bucket_time)</when>
+            <otherwise>bucket_time</otherwise>
+        </choose>
+    </sql>
+
+    <sql id="moduleFilter">
+        <if test="module != null and module != ''">
+            AND module = #{module}
+        </if>
+        <if test="modulePrefixes != null and modulePrefixes.size() > 0">
+            AND (
+            <foreach collection="modulePrefixes" item="mp" separator=" OR ">module LIKE #{mp}</foreach>
+            )
+        </if>
+    </sql>
+
+    <select id="selectPoints" resultType="com.liugh.entity.gwmetrics.GwRows$Point">
+        SELECT <include refid="bucketExpr"/> AS bucket, module, metric, MAX(kind) AS kind, SUM(v_sum) AS s, SUM(v_n) AS n,
+               MAX(v_max) AS mx, SUM(p50_sum) AS p50, MAX(p95) AS p95, MAX(p99) AS p99
+        FROM ${table}
+        WHERE cluster = #{cluster} AND bucket_time &gt;= #{from} AND bucket_time &lt; #{to}
+          AND (1 = 0
+            <if test="names != null and names.size() > 0">
+                OR metric IN <foreach collection="names" item="nm" open="(" separator="," close=")">#{nm}</foreach>
+            </if>
+            <if test="likes != null">
+                <foreach collection="likes" item="lk"> OR metric LIKE #{lk}</foreach>
+            </if>
+          )
+          <include refid="moduleFilter"/>
+        GROUP BY <include refid="bucketExpr"/>, module, metric
+    </select>
+
+    <!-- the buckets (or days) in which the modules reported any metric: a counter missing there was 0 (PrintZero=false);
+         the agents' own windows (module host#...) are not the gateway's -->
+    <select id="selectBuckets" resultType="java.util.Date">
+        SELECT DISTINCT <include refid="bucketExpr"/> AS bucket
+        FROM ${table}
+        WHERE cluster = #{cluster} AND bucket_time &gt;= #{from} AND bucket_time &lt; #{to}
+          AND module NOT LIKE 'host#%'
+          <include refid="moduleFilter"/>
+    </select>
+
+    <!-- the metrics each module reported in [from, to), for the columns of the overview that apply to it -->
+    <select id="selectSeenMetrics" resultType="com.liugh.entity.gwmetrics.GwRows$Point">
+        SELECT module, metric, MAX(kind) AS kind
+        FROM ${table}
+        WHERE cluster = #{cluster} AND bucket_time &gt;= #{from} AND bucket_time &lt; #{to}
+          AND (1 = 0
+            <if test="names != null and names.size() > 0">
+                OR metric IN <foreach collection="names" item="nm" open="(" separator="," close=")">#{nm}</foreach>
+            </if>
+            <if test="likes != null">
+                <foreach collection="likes" item="lk"> OR metric LIKE #{lk}</foreach>
+            </if>
+          )
+        GROUP BY module, metric
+    </select>
+
+    <select id="selectMetricTop" resultType="com.liugh.entity.gwmetrics.GwRows$Total">
+        SELECT metric AS name, SUM(v_n) AS total FROM ${table}
+        WHERE cluster = #{cluster} AND bucket_time &gt;= #{from} AND bucket_time &lt; #{to} AND metric LIKE #{like}
+        GROUP BY metric ORDER BY total DESC LIMIT #{n}
+    </select>
+
+    <select id="selectSsidPoints" resultType="com.liugh.entity.gwmetrics.GwRows$SsidPoint">
+        SELECT <include refid="bucketExpr"/> AS bucket, stage, action, SUM(cnt) AS cnt
+        FROM ${table}
+        WHERE cluster = #{cluster} AND bucket_time &gt;= #{from} AND bucket_time &lt; #{to}
+          AND stage IN <foreach collection="stages" item="st" open="(" separator="," close=")">#{st}</foreach>
+          <if test="ssid != null">AND ssid = #{ssid}</if>
+        GROUP BY <include refid="bucketExpr"/>, stage, action
+    </select>
+
+    <select id="selectSsidTop" resultType="com.liugh.entity.gwmetrics.GwRows$Total">
+        SELECT CAST(ssid AS CHAR) AS name, SUM(cnt) AS total FROM ${table}
+        WHERE cluster = #{cluster} AND bucket_time &gt;= #{from} AND bucket_time &lt; #{to} AND stage = #{stage}
+          AND action IN <foreach collection="actions" item="ac" open="(" separator="," close=")">#{ac}</foreach>
+        GROUP BY ssid ORDER BY total DESC LIMIT #{n}
+    </select>
+
+    <select id="selectSsidSeriesFor" resultType="com.liugh.entity.gwmetrics.GwRows$SsidPoint">
+        SELECT <include refid="bucketExpr"/> AS bucket, stage, ssid, SUM(cnt) AS cnt FROM ${table}
+        WHERE cluster = #{cluster} AND bucket_time &gt;= #{from} AND bucket_time &lt; #{to} AND stage = #{stage}
+          AND action IN <foreach collection="actions" item="ac" open="(" separator="," close=")">#{ac}</foreach>
+          AND ssid IN <foreach collection="ssids" item="sd" open="(" separator="," close=")">#{sd}</foreach>
+        GROUP BY <include refid="bucketExpr"/>, stage, ssid
+    </select>
+
+    <select id="selectSsids" resultType="java.lang.Integer">
+        SELECT DISTINCT ssid FROM ${table}
+        WHERE cluster = #{cluster} AND bucket_time &gt;= #{from}
+          AND stage IN <foreach collection="stages" item="st" open="(" separator="," close=")">#{st}</foreach>
+        ORDER BY ssid
+    </select>
+
+    <select id="selectLastWindows" resultType="com.liugh.entity.gwmetrics.GwRows$LastWindow">
+        SELECT module, node, MAX(ts) AS ts FROM gw_metric_window
+        WHERE cluster = #{cluster} AND received_at &gt;= #{since} GROUP BY module, node ORDER BY module, node
+    </select>
+
+    <select id="selectAgents" resultType="com.liugh.entity.gwmetrics.GwRows$AgentRow">
+        SELECT host, last_seen AS lastSeen, version, lag_bytes AS lagBytes, outbox_windows AS outboxWindows,
+               retrying, last_error AS lastError, heartbeat
+        FROM gw_metric_agent WHERE cluster = #{cluster} ORDER BY host
+    </select>
+
+    <select id="selectAlerts" resultType="com.liugh.entity.gwmetrics.GwRows$AlertRow">
+        SELECT ts, module, alert, metric, value, threshold, host FROM gw_metric_alert
+        WHERE cluster = #{cluster} AND ts &gt;= #{fromMs} AND ts &lt; #{toMs}
+          <include refid="moduleFilter"/>
+        ORDER BY ts DESC LIMIT #{limit}
+    </select>
+</mapper>

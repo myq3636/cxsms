@@ -1,0 +1,54 @@
+layui.config({
+    base: '../scripts/' //此处路径请自行处理, 可以使用绝对路径
+}).extend({
+    formSelects: 'formSelects-v4'
+});
+
+
+layui.use(['laydate', 'formSelects', 'laypage', 'form', 'table'], function() {
+    var laydate = layui.laydate;
+    var laypage = layui.laypage;
+    var formSelects = layui.formSelects;
+    var form = layui.form;
+    var table = layui.table;
+    var searchParams = {};
+    var currentPageParams = {};
+    var records;
+
+
+
+    form.on('submit(search)', function(data) {
+        searchParams = data.field;
+        queryEnum(searchParams);
+        return false;
+    });
+
+
+    function queryEnum(pageParams) {
+        var url = globalHost +'/api/v1/admin/sms/enumquery?number='+searchParams.reciptAddress;
+        $.ajax({
+            type: 'GET',
+            url: url,
+            dataType: 'json',
+            headers: {
+                'Content-Type': 'application/json;charset=utf-8',
+                'Authorization': localStorage.getItem('token')
+            },
+            success: function(res) {
+                if (res.code === 200) {
+                    record = res.data;
+                    $('.result').html('查询结果: country:<label style="color:red">'+record.country+'</label>,  operator:<label style="color:red">'+record.operator+ '</label>,  city:<label style="color:red">'+record.city+'</label>');
+
+                } else {
+                    $('.result').text("查询访问失败，未知");
+                }
+
+            },
+            error: function(err) {
+                layer.alert('enum 查询失败', {
+                    icon: 0
+                })
+            }
+        })
+    }
+});

@@ -1,0 +1,81 @@
+layui.config({
+    base: '../scripts/' //此处路径请自行处理, 可以使用绝对路径
+}).extend({
+    formSelects: 'formSelects-v4'
+});
+
+layui.use(['upload','layer', 'laydate', 'formSelects', 'form'], function() {
+
+    var form = layui.form;
+    var upload = layui.upload;
+	var formSelects = layui.formSelects;
+	var ajaxbg = $('#background,#progressBar');    
+        //执行实例
+    var uploadInst = upload.render({
+        elem: '#upload', //绑定元素
+        accept: 'file',        
+        auto: false,
+        bindAction: 'upload-button',
+    });
+	layui.laydate.render({
+        elem: '#startTime',
+		type: 'datetime',
+		trigger: 'click',
+        done: function(value) {
+			console.log(value)
+        }
+    });
+	formSelects.data('sendType', 'local', {
+        arr: [
+            { 'name': 'send', 'value': '立即发送' },
+            { 'name': 'delaysend', 'value': '定时发送' }
+        ]
+    });
+	form.on('select(sendType)', function(data) {
+        console.log('form log'+data.value)	
+        if(data.value == '1'){
+			$("#startDiv").show()
+		}else{
+			$("#startDiv").hide()
+		}
+    });
+    form.on('submit(pushMessage)', function(data) {
+        layer.confirm('确认发送吗？', function(index) {          
+            $.ajax({
+                    type: 'POST',
+                    url: globalHost +'/api/v1/admin/message/send',
+                    data: new FormData($('#uploadForm')[0]),
+                    headers: {                       
+                        'Authorization': localStorage.getItem('token')
+                    },
+					processData: false,
+					contentType: false,
+                    success: function(res) {
+                        if (res.code === 200) {
+                            layer.msg('提交成功，正在发送', {
+                                icon: 1,
+                                time: 1000
+                            });
+                        } else {
+                            layer.alert(res.message, {
+                                icon: 2
+                            })
+                        }
+                    },
+                    error: function(err) {
+                        layer.alert('发送失败', {
+                            icon: 2
+                        })
+                    }
+                })
+                //发异步删除数据
+
+        });
+        return false;
+    });   
+
+    var $eleBtn1 = $("#downloadtemplate");		
+	$eleBtn1.click(function(){  
+            window.open("http://47.244.51.143:7031/download/sample.csv");  
+        });
+});

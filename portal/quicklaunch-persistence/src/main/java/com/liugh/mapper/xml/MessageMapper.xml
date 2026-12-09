@@ -1,0 +1,29 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "http://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.liugh.mapper.MessageMapper">
+
+    <!-- 通用查询映射结果 -->
+    <resultMap id="BaseResultMap" type="com.liugh.entity.Message">
+        <id column="id" property="id" />
+        <result column="message_type" property="messageType" />
+        <result column="message_text" property="messageText" />
+        <result column="is_historical_message" property="isHistoricalMessage" />
+        <result column="message_version" property="messageVersion" />
+        <result column="message_receiver" property="messageReceiver" />
+        <result column="effective_start_time" property="effectiveStartTime" />
+        <result column="effective_end_time" property="effectiveEndTime" />
+        <result column="blacklist_user_id" property="blacklistUserId" />
+        <result column="blacklist_group_id" property="blacklistGroupId" />
+    </resultMap>
+    
+    <!-- &lt;== '<' -->
+     <delete id="deleteMessageTask" parameterType="java.lang.Long">
+        delete from user where is_historical_message=0 and effective_end_time &lt; #{effective_end_time}
+    </delete>
+
+    <!-- 通用查询结果列 -->
+    <sql id="Base_Column_List">
+        id, message_type AS messageType, message_text AS messageText, is_historical_message AS isHistoricalMessage, message_version AS messageVersion, message_receiver AS messageReceiver, effective_start_time AS effectiveStartTime, effective_end_time AS effectiveEndTime, blacklist_user_id AS blacklistUserId, blacklist_group_id AS blacklistGroupId
+    </sql>
+
+</mapper>

@@ -1,0 +1,106 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "http://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.liugh.mapper.SmsFileInfoMapper">
+
+    <!-- 通用查询映射结果 -->
+    <resultMap id="BaseResultMap" type="com.liugh.entity.SmsFileInfo">
+        <id column="batch" property="batch" />
+        <result column="id" property="id" />
+        <result column="filename" property="filename" />
+        <result column="start_time" property="startTime" />
+        <result column="end_time" property="endTime" />
+        <result column="ssid" property="ssid" />
+        <result column="file_lines" property="fileLines" />
+        <result column="in_success_count" property="inSuccessCount" />
+        <result column="in_failed_count" property="inFailedCount" />
+        <result column="in_send_count" property="inSendCount" />
+        <result column="content" property="content" />
+        <result column="consume" property="consume" />
+    </resultMap>
+
+    <!-- 通用查询结果列 -->
+    <sql id="Base_Column_List">
+        id, filename, consume, start_time AS startTime, end_time AS endTime, batch, ssid, file_lines AS fileLines, in_success_count AS inSuccessCount, in_failed_count AS inFailedCount, in_send_count AS inSendCount, content
+    </sql>
+    
+    <select id="queryMaxBatch"  resultType="java.lang.Integer">
+        select Max(batch) as batch from sms_file_info where ssid=#{ssid}
+    </select>
+    
+    <select id="queryDaySubmitCounts"  resultType="java.lang.Long">
+        select Count(file_lines) as counts from sms_file_info where ssid=#{ssid} and start_time between #{effectiveStartTime,jdbcType=BIGINT} and #{effectiveEndTime,jdbcType=BIGINT}
+    </select>
+    
+     <select id="existTable" parameterType="String" resultType="Integer">  
+        select count(*)  
+        from information_schema.TABLES  
+        where LCASE(table_name)=#{tableName} 
+    </select>
+    
+    <update id="dropTable">  
+        DROP TABLE IF EXISTS ${tableName} 
+    </update>
+    
+    <update id="updateFileInfo">  
+        update sms_file_info set `in_success_count`=#{cdr.inSuccessCount},						
+        `in_failed_count`=#{cdr.inFailedCount}, `in_send_count`=#{cdr.inSendCount} where id=#{cdr.id}
+    </update> 
+    
+    <update id="updateSendStatus">  
+        update sms_file_info set `send`=#{cdr.send},						
+        `end_time`=#{cdr.endTime} where id=#{cdr.id}
+    </update> 
+    
+    <update id="createNewTable" parameterType="String">  
+        CREATE TABLE ${tableName} (
+			`id` INT(11) NOT NULL AUTO_INCREMENT,
+			`filename` VARCHAR(100) NULL DEFAULT '' COMMENT '上传文件',
+			`start_time` BIGINT(20) NOT NULL DEFAULT '0',
+			`end_time` BIGINT(20) NOT NULL DEFAULT '0',
+			`schedule_delivery_time` BIGINT(20) NOT NULL DEFAULT '0',
+			`batch` INT(11) NOT NULL DEFAULT '0',
+			`ssid` INT(11) NOT NULL DEFAULT '0',
+			`file_lines` INT(11) NOT NULL DEFAULT '0',
+			`in_success_count` INT(11) NOT NULL DEFAULT '0',
+			`in_failed_count` INT(11) NOT NULL DEFAULT '0',
+			`in_send_count` INT(11) NOT NULL DEFAULT '0',
+			`content` VARCHAR(255) NOT NULL DEFAULT '',
+			`sender` VARCHAR(50) NULL DEFAULT '',
+			`consume` VARCHAR(20) NULL DEFAULT '',
+			`send` INT(11) NOT NULL DEFAULT '0',
+			`msisdn` VARCHAR(255) NULL DEFAULT '',			
+			PRIMARY KEY (`id`),
+            INDEX `ssid_batch` (`ssid`,`batch`),
+            INDEX `filename_sent` (`filename`,`send`),
+            INDEX `start_time_index` (`start_time`),
+            INDEX `ssid_start_time` (`ssid`,`start_time`)
+		)
+		COLLATE='utf8_general_ci'
+		ENGINE=InnoDB;
+    </update> 
+    
+    <insert id="insertCdr">
+        insert into ${tableName}
+        (`filename`, `start_time`, `end_time`, `schedule_delivery_time`, 
+        `batch`, `ssid`, `file_lines`, `in_success_count`, 
+        `in_failed_count`, `in_send_count`, `content`, 
+        `sender`, `send`, `msisdn`)
+        values
+        (#{cdr.filename},
+			#{cdr.startTime},
+			#{cdr.endTime},
+			#{cdr.scheduleDeliveryTime},
+			#{cdr.batch},
+			#{cdr.ssid},
+			#{cdr.fileLines},
+			#{cdr.inSuccessCount},
+			#{cdr.inFailedCount},
+			#{cdr.inSendCount},
+			#{cdr.content},
+			#{cdr.sender},
+			#{cdr.send},
+			#{cdr.msisdn}
+			)
+    </insert> 
+
+</mapper>

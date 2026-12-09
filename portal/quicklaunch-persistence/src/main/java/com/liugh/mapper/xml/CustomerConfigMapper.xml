@@ -1,0 +1,21 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "http://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.liugh.mapper.CustomerConfigMapper">
+
+    <!-- 通用查询映射结果 -->
+    <resultMap id="BaseResultMap" type="com.liugh.entity.CustomerConfig">
+        <result column="id" property="id" />
+        <result column="ssid" property="ssid" />
+        <result column="sms_file_max_lines" property="smsFileMaxLines" />
+        <result column="day_max_lines" property="dayMaxLines" />
+        <result column="rate" property="rate" />
+        <result column="success_rate" property="sucessRate" />
+        <result column="reject_provinces" property="rejectProvinces" />
+    </resultMap>
+
+    <!-- 通用查询结果列 -->
+    <sql id="Base_Column_List">
+        id, ssid, sms_file_max_lines AS smsFileMaxLines, day_max_lines AS dayMaxLines, rate, success_rate, reject_provinces as rejectProvinces
+    </sql>
+
+</mapper>

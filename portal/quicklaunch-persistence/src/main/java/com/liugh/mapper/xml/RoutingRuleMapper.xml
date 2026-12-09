@@ -1,0 +1,61 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "http://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.liugh.mapper.RoutingRuleMapper">
+
+    <select id="countNumbers" resultType="java.util.HashMap">
+        SELECT rule_id AS ruleId, COUNT(*) AS n FROM routing_rule_number WHERE file_name = #{fileName} GROUP BY rule_id
+    </select>
+
+    <select id="selectNumbers" resultType="java.lang.String">
+        SELECT number FROM routing_rule_number WHERE rule_id = #{ruleId} ORDER BY number
+    </select>
+
+    <select id="pageNumbers" resultType="java.lang.String">
+        SELECT number FROM routing_rule_number WHERE rule_id = #{ruleId}
+        <if test="q != null and q != ''">AND number LIKE CONCAT(#{q}, '%')</if>
+        ORDER BY number LIMIT #{offset}, #{limit}
+    </select>
+
+    <select id="countNumbersLike" resultType="int">
+        SELECT COUNT(*) FROM routing_rule_number WHERE rule_id = #{ruleId}
+        <if test="q != null and q != ''">AND number LIKE CONCAT(#{q}, '%')</if>
+    </select>
+
+    <select id="rulesOfNumber" resultType="java.lang.Integer">
+        SELECT rule_id FROM routing_rule_number WHERE file_name = #{fileName} AND number = #{number}
+    </select>
+
+    <select id="numbersOfOtherRules" resultType="java.util.HashMap">
+        SELECT n.number AS number, n.rule_id AS ruleId FROM routing_rule_number n JOIN routing_rule r ON r.id = n.rule_id
+        WHERE n.file_name = #{fileName} AND n.rule_id &lt;&gt; #{ruleId} AND r.priority = #{priority} AND r.status &lt;&gt; 3
+        AND n.number IN
+        <foreach collection="numbers" item="x" open="(" separator="," close=")">#{x}</foreach>
+    </select>
+
+    <insert id="insertNumbers">
+        INSERT IGNORE INTO routing_rule_number (rule_id, number, file_name) VALUES
+        <foreach collection="numbers" item="x" separator=",">(#{ruleId}, #{x}, #{fileName})</foreach>
+    </insert>
+
+    <delete id="deleteNumbers">
+        DELETE FROM routing_rule_number WHERE rule_id = #{ruleId} AND number IN
+        <foreach collection="numbers" item="x" open="(" separator="," close=")">#{x}</foreach>
+    </delete>
+
+    <delete id="deleteAllNumbers">
+        DELETE FROM routing_rule_number WHERE rule_id = #{ruleId}
+    </delete>
+
+    <delete id="deleteNumbersOfFile">
+        DELETE FROM routing_rule_number WHERE file_name = #{fileName}
+    </delete>
+
+    <select id="countNumbersOfFile" resultType="int">
+        SELECT COUNT(*) FROM routing_rule_number WHERE file_name = #{fileName}
+    </select>
+
+    <select id="files" resultType="java.util.HashMap">
+        SELECT file_name AS fileName, MAX(ossid) AS ossid, SUM(CASE WHEN status &lt;&gt; 0 THEN 1 ELSE 0 END) AS pending
+        FROM routing_rule GROUP BY file_name
+    </select>
+</mapper>

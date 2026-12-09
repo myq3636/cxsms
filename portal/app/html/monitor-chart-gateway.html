@@ -1,0 +1,206 @@
+<!DOCTYPE html>
+<html>
+<head>
+    <meta charset="UTF-8">
+    <title>网关性能监控</title>
+    <meta name="renderer" content="webkit">
+    <meta http-equiv="X-UA-Compatible" content="IE=edge,chrome=1">
+    <meta name="viewport" content="width=device-width,user-scalable=yes, minimum-scale=0.4, initial-scale=0.8,target-densitydpi=low-dpi" />
+    <link rel="stylesheet" href="../styles/font.css">
+    <link rel="stylesheet" href="../styles/xadmin.css">
+    <link rel="stylesheet" href="../styles/monitors-chart-gateway.css">
+    <script src="../scripts/modernizr.js"></script>
+    <script type="text/javascript" src="../lib/jquery.min.js"></script>
+    <script type="text/javascript" src="../lib/layui/layui.js" charset="utf-8"></script>
+    <script src="../scripts/xadmin.js"></script>
+    <script src="../lib/echarts.min.js"></script>
+    <script src="../scripts/monitors-chart-gateway-common.js"></script>
+</head>
+<body class="gw-page">
+    <div class="x-nav">
+        <span class="layui-breadcrumb"><a>网关性能监控</a></span>
+        <a class="layui-btn layui-btn-small" style="line-height:1.6em;margin-top:3px;float:right" href="javascript:location.replace(location.href);" title="刷新">
+            <i class="layui-icon" style="line-height:30px">ဂ</i></a>
+    </div>
+    <div class="x-body">
+        <div class="gw-toolbar">
+            <form class="layui-form">
+                <div class="layui-inline">
+                    <label class="layui-form-label">模块类型</label>
+                    <div class="layui-input-inline gw-narrow">
+                        <select id="moduleType" name="moduleType" lay-filter="filter">
+                            <option value="">全部</option>
+                            <option value="server">Server</option>
+                            <option value="core">Core</option>
+                            <option value="client">Client</option>
+                            <option value="httpclient">HTTP Client</option>
+                            <option value="mqm">MQM</option>
+                        </select>
+                    </div>
+                </div>
+                <div class="layui-inline">
+                    <label class="layui-form-label">模块</label>
+                    <div class="layui-input-inline" style="width: 230px">
+                        <select id="module" name="module" lay-filter="filter" lay-search=""><option value="">全部</option></select>
+                    </div>
+                </div>
+                <div class="layui-inline">
+                    <label class="layui-form-label">周期</label>
+                    <div class="layui-input-inline gw-narrow">
+                        <select id="period" name="period" lay-filter="filter">
+                            <option value="3h">3小时</option>
+                            <option value="6h">6小时</option>
+                            <option value="24h">天</option>
+                            <option value="w">星期</option>
+                            <option value="m">月</option>
+                            <option value="y">年</option>
+                            <option value="custom">自定义</option>
+                        </select>
+                    </div>
+                </div>
+                <div class="layui-inline gw-custom" style="display:none">
+                    <div class="layui-input-inline gw-range">
+                        <input type="text" id="range" class="layui-input" placeholder="开始 - 结束" readonly>
+                    </div>
+                </div>
+                <div class="layui-inline">
+                    <label class="layui-form-label">对比</label>
+                    <div class="layui-input-inline gw-narrow">
+                        <select id="compare" name="compare" lay-filter="filter">
+                            <option value="">不对比</option>
+                            <option value="1">昨天</option>
+                            <option value="7">上周同日</option>
+                        </select>
+                    </div>
+                </div>
+                <div class="layui-inline">
+                    <label class="layui-form-label">耗时统计</label>
+                    <div class="layui-input-inline gw-narrow">
+                        <select id="stat" name="stat" lay-filter="filter">
+                            <option value="p95">p95</option>
+                            <option value="p99">p99</option>
+                            <option value="avg">avg</option>
+                            <option value="max">max</option>
+                        </select>
+                    </div>
+                </div>
+                <div class="layui-inline">
+                    <label class="layui-form-label">计数单位</label>
+                    <div class="layui-input-inline gw-narrow">
+                        <select id="rate" name="rate" lay-filter="filter">
+                            <option value="s">条/秒</option>
+                            <option value="min">条/分钟</option>
+                        </select>
+                    </div>
+                </div>
+                <div class="layui-inline">
+                    <input type="checkbox" id="auto" name="auto" title="自动刷新" lay-filter="auto" checked>
+                </div>
+            </form>
+            <div class="gw-nav">
+                <span class="gw-links"><a href="javascript:;" id="to-cdr" title="按客户、通道、国家的 Submit / DR 成功率和量">DR / Submit 成功率（监控消息图表）→</a></span>
+                <a href="#sec-overview">概览</a><a href="#sec-traffic">业务流量</a><a href="#sec-queue">队列与延迟</a>
+                <a href="#sec-channel">通道</a><a href="#sec-store">Redis / DB 操作</a><a href="#sec-jvm">模块资源</a>
+                <a href="#sec-host">机器与 Redis 内存</a><a href="#sec-alerts">告警事件</a>
+            </div>
+        </div>
+
+        <div class="gw-section" id="sec-overview">
+            <div class="gw-section-head"><h2>概览</h2><span class="gw-section-note">每台机器的采集程序和本机资源，每个模块最近一分钟的数字</span></div>
+            <div class="gw-section-body">
+                <div id="gw-kpis" class="gw-kpis"></div>
+                <div id="gw-hosts" class="gw-hosts"><div class="gw-note">加载中…</div></div>
+                <div class="gw-table-card">
+                    <table class="layui-table" lay-size="sm">
+                        <thead>
+                            <tr><th>模块</th><th>机器</th><th>状态</th><th class="gw-rate-h" data-name="in">in/s</th><th class="gw-rate-h" data-name="out">out/s</th><th class="gw-rate-h" data-name="dr">dr/s</th><th>积压</th><th>lag p95</th><th>rtt p95</th><th>e2e p95</th><th>最后数据</th></tr>
+                        </thead>
+                        <tbody id="gw-overview"><tr><td colspan="11">加载中…</td></tr></tbody>
+                    </table>
+                </div>
+            </div>
+        </div>
+
+        <div class="gw-section" id="sec-traffic">
+            <div class="gw-section-head"><h2>业务流量</h2><span class="gw-section-note" id="traffic-note">点图上的点看这个时间点各模块的数字；选了“对比”时，这一区的图加上昨天（上周）同一时段的点线</span>
+                <form class="layui-form gw-section-tools"><div class="layui-inline">
+                    <label class="layui-form-label">客户</label>
+                    <div class="layui-input-inline">
+                        <select id="ossid" name="ossid" lay-filter="ossid" lay-search=""><option value="">全部（系统合计）</option></select>
+                    </div>
+                    <a href="javascript:;" id="to-ssid" class="gw-more" title="在“客户/通道监控”里看这个客户的排行、DR 窗口满等">更多客户图表 →</a>
+                </div></form>
+            </div>
+            <div class="gw-section-body gw-grid">
+                <div class="gw-card" data-chart="p-throughput"></div>
+                <div class="gw-card" data-chart="p-failure"></div>
+                <div class="gw-card" data-chart="p-e2e"></div>
+                <div class="gw-card" data-chart="p-flow"></div>
+            </div>
+        </div>
+
+        <div class="gw-section" id="sec-queue">
+            <div class="gw-section-head"><h2>队列与延迟</h2><span class="gw-section-note">Redis Stream 的积压、待确认，排队延迟和各消费者的处理耗时</span></div>
+            <div class="gw-section-body gw-grid">
+                <div class="gw-card" data-chart="p-backlog"></div>
+                <div class="gw-card" data-chart="p-pending"></div>
+                <div class="gw-card" data-chart="p-lag"></div>
+                <div class="gw-card" data-chart="p-consumer"></div>
+            </div>
+        </div>
+
+        <div class="gw-section" id="sec-channel">
+            <div class="gw-section-head"><h2>通道（供应商）</h2><span class="gw-section-note">不选通道时显示样本最多的前 10 个</span>
+                <form class="layui-form gw-section-tools"><div class="layui-inline">
+                    <label class="layui-form-label">通道</label>
+                    <div class="layui-input-inline">
+                        <select id="rssid" name="rssid" lay-filter="rssid" lay-search=""><option value="">前10个</option></select>
+                    </div>
+                </div></form>
+            </div>
+            <div class="gw-section-body gw-grid">
+                <div class="gw-card" data-chart="p-vendorRtt"></div>
+                <div class="gw-card" data-chart="p-vendorDr"></div>
+            </div>
+        </div>
+
+        <div class="gw-section" id="sec-store">
+            <div class="gw-section-head"><h2>Redis / DB 操作</h2><span class="gw-section-note">网关模块发出的 Redis 命令、SQL 的耗时</span></div>
+            <div class="gw-section-body gw-grid">
+                <div class="gw-card" data-chart="p-redisOp"></div>
+                <div class="gw-card" data-chart="p-dbOp"></div>
+            </div>
+        </div>
+
+        <div class="gw-section" id="sec-jvm">
+            <div class="gw-section-head"><h2>模块资源</h2><span class="gw-section-note">各模块的堆内存、CPU、GC、线程和各种排队数</span></div>
+            <div class="gw-section-body gw-grid">
+                <div class="gw-card" data-chart="p-jvm"></div>
+                <div class="gw-card" data-chart="p-gc"></div>
+                <div class="gw-card gw-wide" data-chart="p-resource"></div>
+            </div>
+        </div>
+
+        <div class="gw-section" id="sec-host">
+            <div class="gw-section-head"><h2>机器与 Redis 内存</h2><span class="gw-section-note">来自每台机器的采集程序，不受模块筛选影响</span></div>
+            <div class="gw-section-body gw-grid">
+                <div class="gw-card" data-chart="p-host"></div>
+                <div class="gw-card" data-chart="p-redisMem"></div>
+            </div>
+        </div>
+
+        <div class="gw-section" id="sec-alerts">
+            <div class="gw-section-head"><h2>告警事件</h2><span class="gw-section-note">网关 Metrics.Alert.* 超过阈值时打的告警，图上用红色图钉标出</span></div>
+            <div class="gw-section-body">
+                <div class="gw-table-card">
+                    <table class="layui-table" lay-size="sm">
+                        <thead><tr><th>时间</th><th>模块</th><th>告警</th><th>指标</th><th>数值</th><th>阈值</th><th>机器</th></tr></thead>
+                        <tbody id="gw-alerts"><tr><td colspan="7">-</td></tr></tbody>
+                    </table>
+                </div>
+            </div>
+        </div>
+    </div>
+</body>
+</html>
+<script src="../scripts/monitors-chart-gateway.js"></script>

@@ -1,0 +1,202 @@
+<!DOCTYPE html>
+<html>
+
+<head>
+    <meta charset="UTF-8">
+    <title>欢迎页面-X-admin2.0</title>
+    <meta name="renderer" content="webkit">
+    <meta http-equiv="X-UA-Compatible" content="IE=edge,chrome=1">
+    <meta name="viewport" content="width=device-width,user-scalable=yes, minimum-scale=0.4, initial-scale=0.8,target-densitydpi=low-dpi" />
+
+    <link rel="stylesheet" href="../styles/font.css">
+    <link rel="stylesheet" href="../styles/xadmin.css">
+    <link rel="stylesheet" href="../styles/formSelects-v4.css">
+
+    <!-- build:js scripts/vendor/modernizr.js -->
+    <script src="../scripts/modernizr.js"></script>
+    <!-- endbuild -->
+    <script type="text/javascript" src="../lib/jquery.min.js"></script>
+    <script type="text/javascript" src="../lib/layui/layui.js" charset="utf-8"></script>
+    <!-- build:js ../scripts/xadmin.js -->
+    <script src="../scripts/xadmin.js"></script>
+    <!-- endbuild -->
+
+    <!-- 让IE8/9支持媒体查询，从而兼容栅格 -->
+    <!--[if lt IE 9]>
+      <script src="https://cdn.staticfile.org/html5shiv/r29/html5.min.js"></script>
+      <script src="https://cdn.staticfile.org/respond.js/1.4.2/respond.min.js"></script>
+    <![endif]-->
+</head>
+<style>
+    .changeImg {
+        position: absolute;
+        top: 41%;
+        left: 21%;
+    }
+    
+    .img-box:hover .background {
+        display: block;
+    }
+    
+    .img-box:hover span {
+        display: none;
+    }
+    
+    .background {
+        cursor: pointer;
+        display: none;
+        position: absolute;
+        top: 0;
+        left: 0;
+        right: 0;
+        bottom: 0;
+        background-color: rgba(0, 0, 0, 0.52);
+        text-align: center;
+        padding-top: 39px;
+        color: #fff;
+    }
+</style>
+
+<body>
+    <div class="x-body layui-anim layui-anim-up">
+        <form class="layui-form">
+            <div class="layui-form-item">
+                <div class="layui-upload">
+                    <div class="layui-upload-list">
+                        <div class="img-box" style="width: 100px;height: 100px;border-radius: 50%;border: 1px solid #999;overflow: hidden;margin: 0 auto;position: relative;">
+                            <img src="../images/title.png" class="layui-upload-img" id="titleImg" style="width: 100%;height: 100%;">
+                            <p class="background" id="upload">点击更换头像</p>
+                        </div>
+                    </div>
+                </div>
+            </div>
+            <div class="layui-form-item">
+                <label for="L_username" class="layui-form-label">
+                    <span class="x-red">*</span>邮箱
+                </label>
+                <div class="layui-input-inline">
+                    <input type="email" id="L_username" name="username" lay-verify="email" autocomplete="off" class="layui-input">
+                </div>
+                <div class="layui-form-mid layui-word-aux">
+                    <span class="x-red">*</span>将会成为您唯一的登入名
+                </div>
+            </div>
+            <div class="layui-form-item">
+                <label for="L_nickname" class="layui-form-label">
+                        <span class="x-red">*</span>昵称
+                    </label>
+                <div class="layui-input-inline">
+                    <input type="text" id="L_nickname" name="nickname" lay-verify="required" autocomplete="off" class="layui-input">
+                </div>
+            </div>
+            <div class="layui-form-item">
+                <label for="description" class="layui-form-label">
+                  描述
+              </label>
+                <div class="layui-input-inline">
+                    <input type="text" id="description" name="description" lay-verify="required" autocomplete="off" class="layui-input">
+                </div>
+            </div>
+            <div class="layui-form-item">
+                <label for="L_password" class="layui-form-label">
+                  <span class="x-red">*</span>密码
+              </label>
+                <div class="layui-input-inline">
+                    <input type="password" id="L_password" name="password" lay-verify="password" autocomplete="off" class="layui-input">
+                </div>
+                <div class="layui-form-mid layui-word-aux">
+                    6到16个字符
+                </div>
+            </div>
+            <div class="layui-form-item">
+                <label for="L_repass" class="layui-form-label">
+                  确认密码
+              </label>
+                <div class="layui-input-inline">
+                    <input type="password" id="L_repass" name="repass" lay-verify="repass" autocomplete="off" class="layui-input">
+                </div>
+            </div>
+            <div class="layui-form-item">
+                <label for="L_email" class="layui-form-label">
+                            <span class="x-red">*</span>手机号
+                        </label>
+                <div class="layui-input-inline">
+                    <input type="text" id="L_phone" name="phoneNumber" lay-verify="phone" autocomplete="off" class="layui-input">
+                </div>
+            </div>
+            <div class="layui-form-item">
+                <label for="L_repass" class="layui-form-label"></label>
+                <button class="layui-btn" lay-filter="add" lay-submit="">
+                  注册
+              </button>
+            </div>
+        </form>
+    </div>
+    <script>
+        layui.use(['form', 'layer', 'upload'], function() {
+            var form = layui.form,
+                layer = layui.layer,
+                upload = layui.upload,
+                $ = layui.jquery;
+
+
+
+            var imgBase64;
+            //执行实例
+            var uploadInst = upload.render({
+                elem: '#upload', //绑定元素
+                auto: false,
+                bindAction: "save",
+                choose: function(res) {
+                    res.preview(function(index, file, result) {
+                        console.log('result', result)
+                        $('#titleImg').css('display', 'block');
+                        $('#titleImg').attr('src', result); //图片链接（base64）
+                        imgBase64 = result;
+                    });
+                }
+            });
+
+
+            //自定义验证规则
+            form.verify({
+                password: [/(.+){6,12}$/, '密码必须6到12位'],
+                repass: function(value) {
+                    if ($('#L_password').val() != $('#L_repass').val()) {
+                        return '两次密码不一致';
+                    }
+                }
+            });
+
+            //监听提交
+            form.on('submit(add)', function(data) {
+                console.log(data);
+                data.field.imgBase64 = imgBase64;
+                $.ajax({
+                    type: "POST",
+                    url: 'http://47.244.51.143:8080/api/v1/admin/admin/register',
+                    data: JSON.stringify(data.field),
+                    dataType: 'json',
+                    headers: {
+                        "Content-Type": "application/json;charset=utf-8"
+                    },
+                    success: function(res) {
+                        layer.alert(res.message, {
+                            icon: 1
+                        })
+                    },
+                    error: function(err) {
+                        layer.alert("提交失败", {
+                            icon: 2
+                        })
+                    }
+                })
+                return false;
+            });
+
+
+        });
+    </script>
+</body>
+
+</html>

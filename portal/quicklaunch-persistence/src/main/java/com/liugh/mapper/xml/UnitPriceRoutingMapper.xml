@@ -1,0 +1,24 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "http://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.liugh.mapper.UnitPriceRoutingMapper">
+
+    <!-- 通用查询映射结果 -->
+    <resultMap id="BaseResultMap" type="com.liugh.entity.UnitPriceRouting">
+        <result column="id" property="id" />
+        <result column="ssid" property="ssid" />
+        <result column="country_code" property="countryCode" />
+        <result column="unit" property="unit" />
+        <result column="sn" property="sn" />
+        <result column="way" property="way" />
+    </resultMap>
+
+    <!-- 通用查询结果列 -->
+    <sql id="Base_Column_List">
+        id, ssid, country_code AS countryCode, unit, sn, way
+    </sql>
+    
+    <update id="truncateTable">  
+        TRUNCATE TABLE unit_price_routing 
+    </update>
+
+</mapper>

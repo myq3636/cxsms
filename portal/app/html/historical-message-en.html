@@ -1,0 +1,85 @@
+<!DOCTYPE html>
+<html>
+
+<head>
+    <meta charset="UTF-8">
+    <title>欢迎页面-X-admin2.0</title>
+    <meta name="renderer" content="webkit">
+    <meta http-equiv="X-UA-Compatible" content="IE=edge,chrome=1">
+    <meta name="viewport" content="width=device-width,user-scalable=yes, minimum-scale=0.4, initial-scale=0.8,target-densitydpi=low-dpi" />
+    <link rel="shortcut icon" href="/favicon.ico" type="image/x-icon" />
+
+    <link rel="stylesheet" href="../styles/font.css">
+    <link rel="stylesheet" href="../styles/xadmin.css">
+    <link rel="stylesheet" href="../styles/formSelects-v4.css">
+
+    <!-- build:js scripts/vendor/modernizr.js -->
+    <script src="../scripts/modernizr.js"></script>
+    <!-- endbuild -->
+    <script type="text/javascript" src="../lib/jquery.min.js"></script>
+    <script type="text/javascript" src="../lib/layui/layui.js" charset="utf-8"></script>
+    <!-- build:js ../scripts/xadmin.js -->
+    <script src="../scripts/xadmin.js"></script>
+    <!-- endbuild -->
+
+    <!-- 让IE8/9支持媒体查询，从而兼容栅格 -->
+    <!--[if lt IE 9]>
+      <script src="https://cdn.staticfile.org/html5shiv/r29/html5.min.js"></script>
+      <script src="https://cdn.staticfile.org/respond.js/1.4.2/respond.min.js"></script>
+    <![endif]-->
+</head>
+<style>
+    .layui-field-box .layui-table a {
+        color: #00c1de;
+        cursor: pointer;
+    }
+    
+    table th {
+        text-align: center !important;
+    }
+    
+    table {
+        cursor: pointer;
+    }
+</style>
+
+<body>
+    <div class="x-nav">
+        <span class="layui-breadcrumb">
+        <a>My Desktop</a>
+        <a>
+          <cite>Message Status</cite></a>
+      </span>
+    </div>
+    <div class="x-body">
+                <table class="layui-table" style="text-align: center; table-layout:scroll" width="100%">
+                    <thead>
+                        <tr>
+                            <th width="5%">#</th>
+                            <th width="11%">Msg Content</th>                            
+                            <th width="7%">SID</th>
+                            <th width="15%">Successful Submit</th>
+			    <th width="13%">Successful Send</th>
+                            <th width="15%">Successful Delivery</th>
+                            <th width="13%">Failed Delivery</th>
+			    <th width="8%">Cost</th>
+                            <th width="11%">Submit Time</th>
+
+                        </tr>
+                    </thead>
+                    <tbody id="tbody">
+                        <tr>
+                            <td colspan="9" class="not-message" style="display: none;">No Msg</td>
+                        </tr>
+                    </tbody>
+                </table>
+                <div class="page">
+                    <div id="pages"></div>
+                </div>
+    </div>
+</body>
+
+</html>
+<!-- build:js ../scripts/historical-message.js -->
+<script src="../scripts/historical-message-en.js"></script>
+<!-- endbuild -->

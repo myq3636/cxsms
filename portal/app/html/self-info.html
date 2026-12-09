@@ -1,0 +1,115 @@
+<!doctype html>
+<html lang="en">
+
+<head>
+    <meta charset="UTF-8">
+    <title>quick lanuch</title>
+    <meta name="renderer" content="webkit|ie-comp|ie-stand">
+    <meta http-equiv="X-UA-Compatible" content="IE=edge,chrome=1">
+    <meta name="viewport" content="width=device-width,user-scalable=yes, minimum-scale=0.4, initial-scale=0.8,target-densitydpi=low-dpi" />
+    <meta http-equiv="Cache-Control" content="no-siteapp" />
+
+    <link rel="stylesheet" href="../styles/font.css">
+    <link rel="stylesheet" href="../styles/xadmin.css">
+    <link rel="stylesheet" href="../styles/formSelects-v4.css">
+
+    <!-- build:js scripts/vendor/modernizr.js -->
+    <script src="../scripts/modernizr.js"></script>
+    <!-- endbuild -->
+    <script type="text/javascript" src="../lib/jquery.min.js"></script>
+    <script type="text/javascript" src="../lib/layui/layui.js" charset="utf-8"></script>
+    <!-- build:js ../scripts/xadmin.js -->
+    <script src="../scripts/xadmin.js"></script>
+    <!-- endbuild -->
+
+</head>
+
+<body>
+    <style>
+        .changeImg {
+            position: absolute;
+            top: 41%;
+            left: 21%;
+        }
+        
+        .img-box:hover .background {
+            display: block;
+        }
+        
+        .background {
+            cursor: pointer;
+            display: none;
+            position: absolute;
+            top: 0;
+            left: 0;
+            right: 0;
+            bottom: 0;
+            background-color: rgba(0, 0, 0, 0.52);
+            text-align: center;
+            padding-top: 39px;
+            color: #fff;
+        }
+    </style>
+    <div class="x-body layui-anim layui-anim-up">
+        <form class="layui-form" lay-filter="info">
+            <div class="layui-form-item">
+                <div class="layui-upload">
+                    <div class="layui-upload-list">
+                        <div class="img-box" style="width: 100px;height: 100px;border-radius: 50%;overflow: hidden;margin: 0 auto;position: relative;">
+                            <img src="../../images/title.png" class="layui-upload-img" id="titleImg" style="width: 100%;height: 100%;">
+                            <p class="background" id="upload">点击更换</p>
+                        </div>
+                        <p style="text-align: center;">头像</p>
+
+                    </div>
+                </div>
+            </div>
+            <div class="layui-form-item">
+                <label for="L_email" class="layui-form-label">
+                            邮箱
+                </label>
+                <div class="layui-form-mid layui-word-aux">
+                    <span id="username"></span>
+                </div>
+            </div>
+
+            <div class="layui-form-item">
+                <label for="L_nickname" class="layui-form-label">
+                                <span class="x-red">*</span>昵称
+                            </label>
+                <div class="layui-input-inline">
+                    <input type="text" id="L_nickname" name="nickname" lay-verify="required" autocomplete="off" class="layui-input">
+                </div>
+            </div>
+            <div class="layui-form-item">
+                <label for="L_descrption" class="layui-form-label">
+                          余额
+                      </label>
+                <div class="layui-form-mid layui-word-aux">
+                    <span id="descrption"></span>
+                </div>
+            </div>            
+            
+            <div class="layui-form-item">
+                <label for="L_email" class="layui-form-label">
+                    <span class="x-red">*</span>手机号
+                </label>
+                <div class="layui-input-inline">
+                    <input type="text" id="L_phone" name="phoneNumber" lay-verify="phone" autocomplete="off" class="layui-input">
+                </div>
+            </div>
+            <div class="layui-form-item">
+                <label for="L_repass" class="layui-form-label"></label>
+                <button class="layui-btn" lay-filter="update" lay-submit="" id="save">
+                          保存
+                </button>
+            </div>
+        </form>
+    </div>
+</body>
+
+</html>
+
+<!-- build:js ../scripts/self-info.js -->
+<script src="../scripts/self-info.js"></script>
+<!-- endbuild -->

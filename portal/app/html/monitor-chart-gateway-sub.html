@@ -1,0 +1,38 @@
+<!DOCTYPE html>
+<html>
+
+<head>
+    <meta charset="UTF-8">
+    <title>按模块查看</title>
+    <meta name="renderer" content="webkit">
+    <meta name="viewport" content="width=device-width,user-scalable=yes, minimum-scale=0.4, initial-scale=0.8,target-densitydpi=low-dpi" />
+    <link rel="stylesheet" href="../styles/font.css">
+    <link rel="stylesheet" href="../styles/xadmin.css">
+    <link rel="stylesheet" href="../styles/monitors-chart-gateway.css">
+    <script type="text/javascript" src="../lib/jquery.min.js"></script>
+    <script type="text/javascript" src="../lib/layui/layui.js" charset="utf-8"></script>
+    <script src="../scripts/xadmin.js"></script>
+    <script src="../lib/echarts.min.js"></script>
+    <script src="../scripts/monitors-chart-gateway-common.js"></script>
+</head>
+<style>
+    table th, table td { text-align: center !important; }
+</style>
+
+<body>
+    <div class="x-body">
+        <div style="padding: 12px 0;"><div class="gw-card" data-chart="p-detail" data-height="360"></div></div>
+        <xblock class="layui-row" style="padding: 15px;">
+            <div class="layui-col-md12">
+                <table class="layui-table" lay-size="sm">
+                    <thead id="d-head"></thead>
+                    <tbody id="d-body"><tr><td>加载中…</td></tr></tbody>
+                </table>
+            </div>
+        </xblock>
+    </div>
+</body>
+
+</html>
+
+<script src="../scripts/monitors-chart-gateway-sub.js"></script>

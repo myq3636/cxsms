@@ -1,0 +1,93 @@
+layui.use('laypage', function() {
+
+    var laypage = layui.laypage;
+    var pageParams = {
+        curr: 1,
+        limit: 10
+    };
+
+    getList(pageParams);
+
+    function getList(pageParams) {
+        var url = globalHost +'/api/v1/admin/message/querylist';
+        $.ajax({
+            type: 'POST',
+            url: url,
+            dataType: 'json',
+            headers: {
+                'Content-Type': 'application/json;charset=utf-8',
+                'Authorization': localStorage.getItem('token')
+            },
+            success: function(res) {
+                if (res.code === 200) {
+                    //执行一个laypage实例
+                    if (res.data.messages) {
+                        $('.not-message').css('display', 'none');
+                        appendTrs(res.data.messages);
+
+                    } else {
+                        $('.not-message').css('display', 'table-cell');
+                    }
+
+                }
+            },
+            error: function(err) {
+                layer.alert('请求失败', {
+                    icon: 2
+                })
+            }
+        })
+    }
+
+    function appendTrs(messages) {
+        var trs = '';
+        $('#tbody').empty();
+        for (var i = 0; i < messages.length; i++) {
+            trs += '<tr id=' + messages[i].id + '>' +
+                '<td>' + (Number(i) + 1) + '</td>' +
+                '<td>' + messages[i].filename + '</td>' +
+                '<td title=' + messages[i].content + '><p style=\'display: -webkit-box;-webkit-box-orient: vertical;-webkit-line-clamp: 3;overflow: hidden;width:300px;\'>' + messages[i].content + '</p></td>' +
+                '<td>' + messages[i].batch + '</td>' +
+                '<td>' + messages[i].fileLines + '</td>' +
+				'<td>' + messages[i].inSendCount + '</td>' +
+                '<td>' + messages[i].inSuccessCount + '</td>' +
+				'<td>' + messages[i].inFailedCount + '</td>' +                
+                '</tr>'
+        }
+        $('#tbody').append(trs);
+    }
+
+    $('body').on('click', '.deleteMessage', function(e) {
+        layer.confirm('确认要删除消息吗？', function(index) {
+            //捉到所有被选中的，发异步进行删除
+            $.ajax({
+                type: 'POST',
+                url: 'http://47.244.51.143:8080/api/v1/admin/message/delete',
+                dataType: 'json',
+                headers: {
+                    'Content-Type': 'application/json;charset=utf-8',
+                    'Authorization': localStorage.getItem('token')
+                },
+                data: JSON.stringify({ messageId: e.currentTarget.id }),
+                success: function(res) {
+                    if (res.code === 200) {
+                        layer.msg('删除成功', {
+                            icon: 1
+                        });
+                        getList(pageParams);
+                    }
+                },
+                error: function(err) {
+                    layer.alert('删除失败', {
+                        icon: 2
+                    })
+                }
+            })
+        });
+    })
+});
+
+function deleteMssage(id) {
+
+
+}
