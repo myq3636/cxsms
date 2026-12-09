@@ -143,6 +143,8 @@ public class AgentProperties {
         private Duration interval = Duration.ofSeconds(30);
         /** the paths whose file systems are reported, comma separated */
         private String disks = "/,/mnt";
+        /** the gateway's GmmsConfig: its Metrics.Alert.* thresholds are reported (the threshold lines of the charts); empty: none */
+        private String gatewayConfig = "/usr/local/a2p/Gmms/GmmsConfig.properties";
         @Valid
         private Redis redis = new Redis();
 
@@ -152,6 +154,8 @@ public class AgentProperties {
         public void setInterval(Duration interval) { this.interval = interval; }
         public String getDisks() { return disks; }
         public void setDisks(String disks) { this.disks = disks; }
+        public String getGatewayConfig() { return gatewayConfig; }
+        public void setGatewayConfig(String gatewayConfig) { this.gatewayConfig = gatewayConfig; }
         public Redis getRedis() { return redis; }
         public void setRedis(Redis redis) { this.redis = redis; }
     }

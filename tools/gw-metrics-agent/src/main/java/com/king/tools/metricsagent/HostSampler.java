@@ -39,6 +39,9 @@ import org.slf4j.LoggerFactory;
  * <li>host.mem.used_pct: (MemTotal - MemAvailable) / MemTotal of /proc/meminfo, 0-100</li>
  * <li>host.disk.{path}.used_pct (as df's Use%), used_gb, total_gb: the file system of each agent.host-stats.disks path</li>
  * <li>redis.mem.{name}.used_mb, max_mb (maxmemory, 0: none): INFO memory of each agent.host-stats.redis.instances</li>
+ * <li>alert.stream_lag_ms, vendor_rtt_ms, db_pool_waiting, consumer_fail_ratio: the gateway's Metrics.Alert.* of
+ * agent.host-stats.gateway-config, those above 0 (the gateway checks nothing at 0); read from the file, so a change
+ * shows before the gateway reloads it</li>
  * </ul>
  * A value that cannot be read is left out; the window is still sent. Nothing is added while the outbox is full.
  */
@@ -56,6 +59,13 @@ final class HostSampler {
     private final List<String> disks = new ArrayList<>();
     private final List<Redis> redis;
     private final OperatingSystemMXBean os = ManagementFactory.getOperatingSystemMXBean();
+    /** Metrics.Alert.* -> the gauge */
+    static final String[][] THRESHOLDS = {
+        { "Metrics.Alert.StreamLagMs", "alert.stream_lag_ms" },
+        { "Metrics.Alert.VendorRttMs", "alert.vendor_rtt_ms" },
+        { "Metrics.Alert.DbPoolWaiting", "alert.db_pool_waiting" },
+        { "Metrics.Alert.ConsumerFailRatio", "alert.consumer_fail_ratio" },
+    };
     private final Map<String, Long> warnedAt = new LinkedHashMap<>();
     private ScheduledExecutorService timer;
 
@@ -143,6 +153,20 @@ final class HostSampler {
                 warn("disk " + d, "disk " + d + " not read: " + e);
             }
         }
+        Properties gw = properties(p.getGatewayConfig(), "gateway config");
+        if (gw != null) {
+            for (String[] t : THRESHOLDS) {
+                String v = gw.getProperty(t[0]);
+                try {
+                    double d = v == null ? 0 : Double.parseDouble(v.trim());
+                    if (d > 0) {
+                        g.put(t[1], d);
+                    }
+                } catch (NumberFormatException e) {
+                    warn(t[0], t[0] + " is not a number: " + v);
+                }
+            }
+        }
         if (!redis.isEmpty()) {
             String password = password();
             for (Redis r : redis) {
@@ -214,19 +238,24 @@ final class HostSampler {
 
     /** read at each sample: a changed password is taken without a restart */
     private String password() {
-        String file = p.getRedis().getPasswordProperties();
+        Properties props = properties(p.getRedis().getPasswordProperties(), "the Redis password");
+        String v = props == null ? null : props.getProperty(p.getRedis().getPasswordKey());
+        return v == null || v.trim().isEmpty() ? null : v.trim();
+    }
+
+    /** a properties file, null when none is configured or it cannot be read (warned) */
+    private Properties properties(String file, String what) {
         if (file == null || file.trim().isEmpty()) {
             return null;
         }
         Properties props = new Properties();
         try (Reader r = Files.newBufferedReader(Paths.get(file.trim()), StandardCharsets.UTF_8)) {
             props.load(r);
+            return props;
         } catch (IOException e) {
-            warn("password", "the Redis password not read from " + file + ": " + e);
+            warn(what, what + " not read from " + file + ": " + e);
             return null;
         }
-        String v = props.getProperty(p.getRedis().getPasswordKey());
-        return v == null || v.trim().isEmpty() ? null : v.trim();
     }
 
     /** AUTH (when a password is given), then INFO memory: its key:value lines */

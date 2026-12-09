@@ -80,6 +80,7 @@ class HostSamplerTest {
     static AgentProperties.HostStats props(String disks, String redis, String passwordFile) {
         AgentProperties.HostStats p = new AgentProperties.HostStats();
         p.setDisks(disks);
+        p.setGatewayConfig(passwordFile);
         p.getRedis().setInstances(redis);
         p.getRedis().setPasswordProperties(passwordFile);
         return p;
@@ -109,7 +110,8 @@ class HostSamplerTest {
     void theWindowIsAModuleHostOfThisAgent() throws Exception {
         try (FakeRedis redis = new FakeRedis()) {
             Path pw = root.resolve("GmmsConfig.properties");
-            Files.writeString(pw, "Redis_password=pw\nother=1\n");
+            Files.writeString(pw, "Redis_password=pw\nother=1\nMetrics.Alert.StreamLagMs=2000\nMetrics.Alert.VendorRttMs=0\n"
+                    + "Metrics.Alert.ConsumerFailRatio=0.05\nMetrics.Alert.DbPoolWaiting=x\n");
             HostSampler s = new HostSampler(props(root.toString() + ",/no/such/dir", "state=127.0.0.1:" + redis.port(), pw.toString()),
                     new Outbox(10, 1 << 20), om, "gw-test-2");
             JsonNode w = s.window(1796784840000L, 30);
@@ -124,6 +126,10 @@ class HostSamplerTest {
             assertThat(g.has("host.disk.no_such_dir.used_pct")).as("a path that is not there is left out").isFalse();
             assertThat(g.get("redis.mem.state.used_mb").asDouble()).isEqualTo(3.0);
             assertThat(g.get("redis.mem.state.max_mb").asDouble()).isEqualTo(1024.0);
+            assertThat(g.get("alert.stream_lag_ms").asDouble()).isEqualTo(2000.0);
+            assertThat(g.get("alert.consumer_fail_ratio").asDouble()).isEqualTo(0.05);
+            assertThat(g.has("alert.vendor_rtt_ms")).as("0: the gateway checks nothing, no line").isFalse();
+            assertThat(g.has("alert.db_pool_waiting")).as("not a number: left out").isFalse();
             if (Files.exists(Path.of("/proc/meminfo"))) {
                 assertThat(g.get("host.mem.used_pct").asDouble()).isBetween(0.0, 100.0);
             }

@@ -140,7 +140,7 @@ A2PMainRouting: (Priority=30,PhonePrefix=86,Relay=VENDOR81)
 | | portalUrlIsRequired | 必须给 Portal 地址 |
 | HostSamplerTest（2026-12-09） | namesOfDisksAndRedisInstances | 路径到曲线名（`/` 为 `root`）；`[名字=]地址:端口` 的解析，名字默认是端口，格式错时报错 |
 | | memoryIsTotalLessAvailable | 内存使用率 = (MemTotal − MemAvailable) / MemTotal；读不到文件时没有这一项 |
-| | theWindowIsAModuleHostOfThisAgent | 本机窗口：模块 `host`、节点为 `agent.host`、ts 和窗口秒数；磁盘使用率和 GB，不存在的路径跳过；用模拟的 Redis 验证先 `AUTH` 再 `INFO memory`，得到 `used_mb`、`max_mb` |
+| | theWindowIsAModuleHostOfThisAgent | 本机窗口：模块 `host`、节点为 `agent.host`、ts 和窗口秒数；磁盘使用率和 GB，不存在的路径跳过；用模拟的 Redis 验证先 `AUTH` 再 `INFO memory`，得到 `used_mb`、`max_mb`；网关配置里的阈值：`StreamLagMs=2000`、`ConsumerFailRatio=0.05` 报出，`VendorRttMs=0`（不检查）和不是数字的不报 |
 | | redisWithoutPasswordOrWithAWrongOne | 没有密码时不发 `AUTH`；密码错时报错，这个实例的值不出现，窗口照样生成 |
 | SenderTest | idleSendsAHeartbeatAlone | 空闲时单独发心跳 |
 | | tooLargeHalvesTheBatch | 太大时批量减半 |

@@ -39,6 +39,7 @@ agent:
     enabled: true
     interval: 30s
     disks: /,/mnt
+    gateway-config: /usr/local/a2p/Gmms/GmmsConfig.properties
     redis:
       instances:
       password-properties:
