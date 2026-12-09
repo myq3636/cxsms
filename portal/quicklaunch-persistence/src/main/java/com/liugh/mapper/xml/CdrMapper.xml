@@ -99,7 +99,7 @@
     </select>
     
     <select id="selectCodes"  resultType="java.lang.String">
-        select cdr.StatusCode from cdr group by cdr.StatusCode
+        select cdr.StatusCode from cdr group by cdr.StatusCode order by cdr.StatusCode
     </select>
     
     <select id="groupByCodesBetweenTimeStamp"  resultMap="Status_Group_Map">

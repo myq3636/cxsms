@@ -61,6 +61,12 @@ ALTER TABLE `sms_file_info`
   ADD INDEX `ssid_start_time` (`ssid`, `start_time`),
   ALGORITHM = INPLACE, LOCK = NONE;
 
+-- 3B. sms_file_info.rssid (the channel chosen when sending a file; the entity has it, the old createNewTable did not).
+--     The table in use most likely has it already (added by hand); only when SHOW COLUMNS FROM sms_file_info LIKE 'rssid'
+--     returns nothing:
+-- ALTER TABLE `sms_file_info` ADD COLUMN `rssid` VARCHAR(255) NULL DEFAULT '' AFTER `msisdn`;
+--     The monthly copies are made with it from now on (SmsFileInfoMapper.createNewTable); the old copies do not need it.
+
 -- ===============================================================================================================
 -- 4. The monthly copies sms_cdr_info_{yyyyMM}, sms_file_info_{yyyyMM}: the same ALTERs. These print them:
 -- ===============================================================================================================

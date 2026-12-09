@@ -27,7 +27,7 @@
     </sql>
     
     <select id="groupByCountryCode"  resultType="Map">
-        select country_code as countryCode from routing_info where ossid=#{ossid} and type=#{type} group by country_code
+        select country_code as countryCode from routing_info where ossid=#{ossid} and type=#{type} group by country_code order by country_code
     </select>
 
 </mapper>

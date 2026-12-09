@@ -30,6 +30,6 @@
         select a.id,a.app_name, a.app_desc, a.total_click_number from app_info a where a.user_id=#{uid}
     </select>
     <select id="selectAppClickNumber"  resultMap="selectTotalNumber">
-        select a.app_name, sum(a.total_click_number) as app_total_count from app_info a group by a.app_name
+        select a.app_name, sum(a.total_click_number) as app_total_count from app_info a group by a.app_name order by a.app_name
     </select>
 </mapper>

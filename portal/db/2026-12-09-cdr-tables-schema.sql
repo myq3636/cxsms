@@ -125,6 +125,8 @@ CREATE TABLE IF NOT EXISTS `sms_file_info` (
   `consume` VARCHAR(20) NULL DEFAULT '',
   `send` INT(11) NOT NULL DEFAULT '0',
   `msisdn` VARCHAR(255) NULL DEFAULT '',
+  -- 指定的通道（MessageServiceImpl 写入；实体 SmsFileInfo.rssid，原来的建表语句漏了它，2026-12-10）
+  `rssid` VARCHAR(255) NULL DEFAULT '',
   PRIMARY KEY (`id`),
   INDEX `ssid_batch` (`ssid`, `batch`),
   INDEX `filename_sent` (`filename`, `send`),

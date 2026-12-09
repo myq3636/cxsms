@@ -15,7 +15,9 @@ controller.scanPackage=com.liugh.controller
 
 # jdbc_config
 spring.datasource.type=com.alibaba.druid.pool.DruidDataSource
-spring.datasource.driver-class-name=com.mysql.jdbc.Driver
+# Connector/J 8 (docs/Portal支持MySQL8说明.md); the old com.mysql.jdbc.Driver still works, with a WARN at start. MySQL 8 users on
+# caching_sha2_password without SSL: add allowPublicKeyRetrieval=true to the url (or give the user mysql_native_password)
+spring.datasource.driver-class-name=com.mysql.cj.jdbc.Driver
 spring.datasource.url=jdbc:mysql://47.104.2.51:3306/quick_launch?useUnicode=true&characterEncoding=utf8&useSSL=false&connectTimeout=5000&socketTimeout=120000
 #spring.datasource.url=jdbc:mysql://10.202.9.22:3306/rcc_king_test?useUnicode=true&characterEncoding=utf8&useSSL=false
 spring.datasource.username=root
@@ -198,11 +200,31 @@ callback.source-header=
 # "*" here: local pages on another port (localhost:8081 ...) keep working (docs/Portal安全与性能改造说明.md S8)
 cors.allowed-origins=*
 
+# ---- 代码里没有默认值、不配 Portal 就启动不了的几项（2026-12-10 补，docs/Portal支持MySQL8说明.md 2.5）----
+# 两个 Redis 连接（RedisConfig）：primary 是 Portal 自己用的；secondary 是第二个 Redis，没有时和 primary 配成一样
+spring.redis.primary.host=39.104.174.46
+spring.redis.primary.port=8386
+spring.redis.primary.password=<填写>
+spring.redis.primary.database=0
+spring.redis.secondary.host=39.104.174.46
+spring.redis.secondary.port=8386
+spring.redis.secondary.password=<填写>
+spring.redis.secondary.database=0
+# Excel 导出文件的下载地址（ExcelController）；CDR 日志服务（AdminController、SmsCdrInfoServiceImpl）
+excel.url=<填写>
+logging.cdr.url=<填写>
+# 白名单、模板上传的目录（WhitelistController、TemplateController）；头像目录（ImageConfig）
+upload.whitelist.source.dir=/usr/local/king/sms/upload
+wx.user.headImagesPath=/usr/local/quicklaunch/head/
+# 管理员登录的邮件验证码（AdminLoginMfaService）：32 个字符以上的随机串；邮件走下面的 spring.mail.*
+admin.login.mfa.pepper=<填写，32 个字符以上的随机串>
+
 # ---- the routing page with several gateways (docs/Portal路由页面多网关设计.md) ----
 # Not set: one gateway, routing.v2.redis / upload.routing.* / reload.routing.hosts as before. Set: the gateways are the
 # values of customer_info.site; each needs its state Redis and the machines its routing files are written to.
 #routing.v2.gateways=POP1,POP2
-#routing.v2.gateway.POP1.name=新加坡
+# names in Chinese as \uXXXX: Spring Boot reads .properties as ISO-8859-1 (新加坡 below)
+#routing.v2.gateway.POP1.name=\u65b0\u52a0\u5761
 #routing.v2.gateway.POP1.redis.host=<填写>
 #routing.v2.gateway.POP1.redis.port=6379
 #routing.v2.gateway.POP1.redis.password=<填写>
@@ -212,7 +234,7 @@ cors.allowed-origins=*
 #routing.v2.gateway.POP1.upload.passwords=<填写>
 #routing.v2.gateway.POP1.upload.dst-dir=/usr/local/a2p/conf/routing
 #routing.v2.gateway.POP1.reload.hosts=
-#routing.v2.gateway.POP2.name=香港
+#routing.v2.gateway.POP2.name=\u9999\u6e2f
 #routing.v2.gateway.POP2.redis.host=<填写>
 #routing.v2.gateway.POP2.upload.hosts=<填写>
 #routing.v2.gateway.POP2.upload.passwords=<填写>

@@ -21,7 +21,7 @@
 
 ```properties
 routing.v2.gateways=POP1,POP2
-routing.v2.gateway.POP1.name=新加坡
+routing.v2.gateway.POP1.name=\u65b0\u52a0\u5761   # 新加坡：中文要写成 \uXXXX（Spring Boot 按 ISO-8859-1 读 .properties，直接写中文会乱码）
 routing.v2.gateway.POP1.redis.host=10.0.1.5        # 这套网关的 state Redis
 routing.v2.gateway.POP1.redis.port=6379
 routing.v2.gateway.POP1.redis.password=<填写>
@@ -30,7 +30,7 @@ routing.v2.gateway.POP1.upload.hosts=10.0.1.10      # 写路由文件的机器�
 routing.v2.gateway.POP1.upload.passwords=<填写>
 routing.v2.gateway.POP1.upload.dst-dir=/usr/local/a2p/conf/routing   # 不配时用 upload.routing.dst.dir
 routing.v2.gateway.POP1.reload.hosts=               # routing.v2.reload=telnet 时用，不配时用 reload.routing.hosts
-routing.v2.gateway.POP2.name=香港
+routing.v2.gateway.POP2.name=\u9999\u6e2f       # 香港
 ...
 ```
 

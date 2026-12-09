@@ -14,6 +14,8 @@ public class AdminResponse extends Model<AdminResponse>{
     /**
      * 密码
      */
+    // never in a JSON answer (never set either; as AdminInfo.password), docs/Portal安全与性能改造说明.md S4
+    @com.alibaba.fastjson.annotation.JSONField(serialize = false)
     private String password;
     /**
      * 昵称

@@ -15,7 +15,7 @@
 | `sms_portal.zip` | 以前的整份源码压缩包，里面也有带密码的配置文件 |
 | `*/target/`、`.settings/`、`.classpath`、`.project` | 构建产物和 Eclipse 的工程文件 |
 
-**新环境怎么配**：把 `config/` 下的三个 `.example` 复制成去掉 `.example` 的文件名，把 `<填写>` 换成真实的值。生成样例的规则：键名带 password、passwd、secret、token、salt、agents、app_key，或是 webhook 地址（`dd.url`、`default-url`、`notice.url`）的，值一律换成 `<填写>`；其他配置照原样。
+**新环境怎么配**：把 `config/` 下的三个 `.example` 复制成去掉 `.example` 的文件名，把 `<填写>` 换成真实的值。两个 application 样例在 2026-12-10 补齐了代码需要的全部配置（《Portal支持MySQL8说明》2.6）；数据库要先执行 `db/` 下的建表脚本，包括 `2026-12-10-mfa-postpay-tables.sql`。生成样例的规则：键名带 password、passwd、secret、token、salt、agents、app_key，或是 webhook 地址（`dd.url`、`default-url`、`notice.url`）的，值一律换成 `<填写>`；其他配置照原样。
 
 ## 3. 从代码里移到配置里的密钥
 

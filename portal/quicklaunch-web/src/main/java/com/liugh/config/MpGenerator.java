@@ -54,7 +54,7 @@ public class MpGenerator {
                 return super.processTypeConvert(fieldType);
             }
         });
-        dsc.setDriverName("com.mysql.jdbc.Driver");
+        dsc.setDriverName("com.mysql.cj.jdbc.Driver");
         dsc.setUsername("root");
         dsc.setPassword(System.getenv("MP_DB_PASSWORD"));   // the password of the database to generate from (not in the code)
         //dsc.setUrl("jdbc:mysql://10.202.9.81:3306/rcc2110?characterEncoding=utf8");

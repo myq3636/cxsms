@@ -68,7 +68,8 @@
 			`sender` VARCHAR(50) NULL DEFAULT '',
 			`consume` VARCHAR(20) NULL DEFAULT '',
 			`send` INT(11) NOT NULL DEFAULT '0',
-			`msisdn` VARCHAR(255) NULL DEFAULT '',			
+			`msisdn` VARCHAR(255) NULL DEFAULT '',
+			`rssid` VARCHAR(255) NULL DEFAULT '' COMMENT '指定的通道',
 			PRIMARY KEY (`id`),
             INDEX `ssid_batch` (`ssid`,`batch`),
             INDEX `filename_sent` (`filename`,`send`),
@@ -84,7 +85,7 @@
         (`filename`, `start_time`, `end_time`, `schedule_delivery_time`, 
         `batch`, `ssid`, `file_lines`, `in_success_count`, 
         `in_failed_count`, `in_send_count`, `content`, 
-        `sender`, `send`, `msisdn`)
+        `sender`, `send`, `msisdn`, `rssid`)
         values
         (#{cdr.filename},
 			#{cdr.startTime},
@@ -99,7 +100,8 @@
 			#{cdr.content},
 			#{cdr.sender},
 			#{cdr.send},
-			#{cdr.msisdn}
+			#{cdr.msisdn},
+			#{cdr.rssid}
 			)
     </insert> 
 
