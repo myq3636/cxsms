@@ -66,7 +66,7 @@ layui.use(['laypage'], function() {
             trs += '<tr id=' + adminInfo[i].id + '>' +
                 '<td>' + (Number(i) + 1) + '</td>' +
                 '<td>' + adminInfo[i].username + '</td>' +
-                '<td>' + adminInfo[i].password + '</td>' +
+                '<td>******</td>' +   // the password is no longer sent
                 '<td>' + adminInfo[i].nickname + '</td>' +
                 '<td>' + adminInfo[i].phoneNumber + '</td>' +
                 '<td>' + adminInfo[i].credit + '</td>' +

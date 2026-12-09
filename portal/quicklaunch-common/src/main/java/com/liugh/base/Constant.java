@@ -48,7 +48,12 @@ public class Constant {
     //菜单类型，1：菜单  2：按钮操作
     public static final int TYPE_BUTTON = 2;
 
-    public static boolean isPass=false;
+    /**
+     * The request attribute of a @Pass URL (set by JWTFilter, read by MyRealm). It was a static field shared by all
+     * requests: while a @Pass request had set it, any request with any Authorization header was let in
+     * (docs/Portal安全与性能改造说明.md S2).
+     */
+    public static final String PASS_ATTRIBUTE = "com.liugh.pass";
 
     //启用
     public static final int ENABLE = 1;

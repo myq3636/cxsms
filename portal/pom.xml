@@ -28,7 +28,8 @@
         <maven.compiler.target>1.8</maven.compiler.target>
         <mybatisplus-spring-boot-starter.version>1.0.5</mybatisplus-spring-boot-starter.version>
         <mybatisplus.version>2.1.8</mybatisplus.version>
-        <fastjson.version>1.2.39</fastjson.version>
+        <!-- 1.2.39 had public remote code execution bugs (autoType); 1.2.83 with safeMode, docs/Portal安全与性能改造说明.md S6 -->
+        <fastjson.version>1.2.83</fastjson.version>
         <druid-version>1.1.5</druid-version>
         <slf4j-api.version>1.7.25</slf4j-api.version>
         <reflections.version>0.9.10</reflections.version>
@@ -38,7 +39,8 @@
         <spring-boot-starter-aop.version>1.5.1.RELEASE</spring-boot-starter-aop.version>
         <jsoup.version>1.8.1</jsoup.version>
         <velocity.version>1.7</velocity.version>
-        <shiro-spring.version>1.4.0</shiro-spring.version>
+        <!-- 1.4.0 had public authentication bypasses (CVE-2020-1957 etc.); 1.13.0, the last 1.x, Java 8: docs/Portal安全与性能改造说明.md S7 -->
+        <shiro-spring.version>1.13.0</shiro-spring.version>
         <java-jwt.version>3.2.0</java-jwt.version>
         <dom4j.version>1.6.1</dom4j.version>
         <pinyin4j.version>2.5.0</pinyin4j.version>

@@ -44,6 +44,12 @@ public interface ICdrService extends IService<Cdr> {
 	 * NOT_SUPPORTED list of TransactionalConfig (a delete* name would make all the batches one transaction)
 	 */
 	public long purgeCdrBefore(long before, int batch, long pauseMs, int maxBatches);
+
+	/**
+	 * InMsgID -> its CDR of the type (the lowest ID when several), for many InMsgIDs in a few queries (500 a query);
+	 * the InMsgIDs without one are not in the map (docs/Portal安全与性能改造说明.md P1)
+	 */
+	public Map<String, Cdr> findByInMsgIds(String type, java.util.Collection<String> ids);
     
 	public int insert(String tableName,Cdr cdr);
 	

@@ -197,11 +197,19 @@
 			INDEX `idx_cdr_ct_type_r` (`CDRTime`, `CDRType`, `RSsID`, `StatusCode`),
 			INDEX `idx_cdr_ossid_tm` (`OSsID`, `TimeMark`),
 			INDEX `idx_cdr_status` (`StatusCode`),
-			INDEX `idx_cdr_recipient` (`RecipientAddresses`)
+			INDEX `idx_cdr_recipient` (`RecipientAddresses`),
+			INDEX `idx_cdr_inmsgid` (`InMsgID`(64), `CDRType`)
 		)
 		COLLATE='utf8_general_ci'
 		ENGINE=InnoDB;
     </update>
+
+    <!-- the CDRs of a type for many InMsgIDs at once (the status of the SMS file lines; was one query, a full scan, a line),
+         by idx_cdr_inmsgid (no ORDER BY: it could make MySQL walk the primary key; the caller keeps the lowest ID) -->
+    <select id="selectByInMsgIds" resultMap="BaseResultMap">
+        SELECT ID, InMsgID, StatusCode FROM cdr WHERE CDRType = #{type} AND InMsgID IN
+        <foreach collection="ids" item="id" open="(" separator="," close=")">#{id}</foreach>
+    </select>
 
     <!-- the hourly cleanup, a batch at a time (BackupCdrTask): rows of CDRTime before, by idx_cdr_ct_type_r -->
     <delete id="deleteBefore">

@@ -1,6 +1,7 @@
 package com.liugh.shiro;
 
 import org.apache.shiro.mgt.DefaultSessionStorageEvaluator;
+import org.apache.shiro.web.filter.InvalidRequestFilter;
 import org.apache.shiro.mgt.DefaultSubjectDAO;
 import org.apache.shiro.spring.LifecycleBeanPostProcessor;
 import org.apache.shiro.spring.security.interceptor.AuthorizationAttributeSourceAdvisor;
@@ -58,6 +59,11 @@ public class ShiroConfig {
         // 添加自己的过滤器并且取名为jwt
         Map<String, Filter> filterMap = new HashMap<>();
         filterMap.put("jwt", new JWTFilter());
+        // Shiro 1.6+ checks every request path first (the global filter invalidRequest): ";", "\", "../" and encoded
+        // traversals are refused (the bypasses of 1.4); non-ASCII is let through, as before (file names in Chinese)
+        InvalidRequestFilter invalidRequest = new InvalidRequestFilter();
+        invalidRequest.setBlockNonAscii(false);
+        filterMap.put("invalidRequest", invalidRequest);
         factoryBean.setFilters(filterMap);
         factoryBean.setSecurityManager(securityManager);
         /*

@@ -15,6 +15,7 @@ import com.liugh.service.IShortCodeInfoService;
 import com.liugh.service.IUserGroupService;
 import com.liugh.service.IUserService;
 import com.liugh.util.ComUtil;
+import com.liugh.util.PasswordUtil;
 import com.liugh.util.ExcelUtil;
 import com.liugh.util.JWTUtil;
 import com.liugh.util.ShortCodeUtil;
@@ -180,7 +181,7 @@ public class UserServiceImpl extends ServiceImpl<UserInfoMapper, UserInfo> imple
 					info = new UserInfo();
 					info.setMacInfo(mac);
 					info.setUsername(mac);
-					info.setPassword(mac);
+					info.setPassword(PasswordUtil.forStorage(mac));
 					info.setEffectiveStartTime(System.currentTimeMillis());
 					this.insert(info);
 				}
@@ -188,8 +189,12 @@ public class UserServiceImpl extends ServiceImpl<UserInfoMapper, UserInfo> imple
 		} else {
 			info = this.selectOne(new EntityWrapper<UserInfo>().where("username = {0}", username));
 			// 比较密码
-			if (ComUtil.isNull(info) || !info.getPassword().equals(pwd)) {
+			if (ComUtil.isNull(info) || !PasswordUtil.matches(pwd, info.getPassword())) {
 				throw new BusinessException(PublicResultConstant.INVALID_USERNAME_PASSWORD);
+			}
+			if (PasswordUtil.isHashing() && !PasswordUtil.isHashed(info.getPassword())) {
+				info.setPassword(PasswordUtil.hash(pwd));   // a plain text password of before: a hash from now on (S3)
+				this.updateById(info);
 			}
 			// delete username=mac
 			this.delete(new EntityWrapper<UserInfo>().where("username = {0}", mac));
@@ -230,7 +235,7 @@ public class UserServiceImpl extends ServiceImpl<UserInfoMapper, UserInfo> imple
 			info = new UserInfo();
 			info.setMacInfo(mac);
 			info.setUsername(username);
-			info.setPassword(pwd);
+			info.setPassword(PasswordUtil.forStorage(pwd));
 			info.setEffectiveStartTime(System.currentTimeMillis());
 			this.insert(info);
 
@@ -316,7 +321,7 @@ public class UserServiceImpl extends ServiceImpl<UserInfoMapper, UserInfo> imple
 		String newPassword = requestJson.getString("newPassword");
 		UserInfo info = this.selectOne(new EntityWrapper<UserInfo>().where("username = {0}", username));
 		if (!ComUtil.isNull(info)) {
-			info.setPassword(newPassword);
+			info.setPassword(PasswordUtil.forStorage(newPassword));
 			this.insertOrUpdate(info);
 		} else {
 			throw new BusinessException(PublicResultConstant.INVALID_USER);
@@ -336,7 +341,7 @@ public class UserServiceImpl extends ServiceImpl<UserInfoMapper, UserInfo> imple
 	public boolean updatePwd(long userId, String pwd) throws Exception {
 		UserInfo info = this.selectOne(new EntityWrapper<UserInfo>().where("id = {0}", userId));
 		if (info != null) {
-			info.setPassword(pwd);
+			info.setPassword(PasswordUtil.forStorage(pwd));
 			return updateById(info);
 		}
 		return false;

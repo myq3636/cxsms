@@ -49,7 +49,6 @@ public class MyRealm extends AuthorizingRealm {
     	HttpServletRequest request = ((ServletRequestAttributes) RequestContextHolder.getRequestAttributes()).getRequest();
 
     	String requestURL = request.getRequestURL().toString();
-        System.out.println(requestURL);
         String userNo = JWTUtil.getUserNo(principals.toString());
         if (requestURL.indexOf("/admin/") > 0){
         	AdminInfo user = adminService.selectById(userNo);
@@ -91,7 +90,9 @@ public class MyRealm extends AuthorizingRealm {
             this.adminService = SpringContextBeanService.getBean(IAdminInfoService.class);
         }
         String token = (String) auth.getCredentials();
-        if(Constant.isPass){
+        // a @Pass URL of this request (JWTFilter): not a flag shared with the other requests
+        HttpServletRequest current = ((ServletRequestAttributes) RequestContextHolder.getRequestAttributes()).getRequest();
+        if (Boolean.TRUE.equals(current.getAttribute(Constant.PASS_ATTRIBUTE))) {
             return new SimpleAuthenticationInfo(token, token, this.getName());
         }
         // 解密获得username，用于和数据库进行对比
@@ -103,7 +104,6 @@ public class MyRealm extends AuthorizingRealm {
         HttpServletRequest request = ((ServletRequestAttributes) RequestContextHolder.getRequestAttributes()).getRequest();
 
     	String requestURL = request.getRequestURL().toString();
-        System.out.println(requestURL);
         AdminInfo admin = null;
         UserInfo user = null;
         String username = null;

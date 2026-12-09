@@ -1878,7 +1878,7 @@ public class AdminController {
 			if (!folder.exists()){
 				folder.mkdirs();
 			}
-			String packagePath = filePath +"/upload/"+file.getOriginalFilename()+".tmp";
+			String packagePath = filePath +"/upload/"+com.liugh.util.FileUtil.safeFileName(file.getOriginalFilename())+".tmp";
 			if(!ComUtil.isNull(file) && !ComUtil.isEmpty(file)) {
 	            File outFile = new File(packagePath);
 	            //拷贝文件到输出文件对象
@@ -1913,7 +1913,7 @@ public class AdminController {
 					return ResponseHelper.successSimpleResponse("上传报价失败");
 				}
 	            quotationService.batchInsert(list);
-	            File uploadFile = new File(filePath +"/upload/"+file.getOriginalFilename()+"."+System.currentTimeMillis());
+	            File uploadFile = new File(filePath +"/upload/"+com.liugh.util.FileUtil.safeFileName(file.getOriginalFilename())+"."+System.currentTimeMillis());
 	            FileUtils.copyFile(outFile, uploadFile);
 	            FileUtils.deleteQuietly(outFile);
 	            return ResponseHelper.successSimpleResponse("上传报价成功");
@@ -1935,7 +1935,7 @@ public class AdminController {
 			if (!folder.exists()){
 				folder.mkdirs();
 			}
-			String orignFileName = file.getOriginalFilename();
+			String orignFileName = com.liugh.util.FileUtil.safeFileName(file.getOriginalFilename());
 			String outFileName = orignFileName.replaceAll(" ", "_");
 			String packagePath = filePath +"/billing/"+outFileName;
 			if(!ComUtil.isNull(file) && !ComUtil.isEmpty(file)) {

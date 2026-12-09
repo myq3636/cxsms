@@ -302,7 +302,7 @@ public class QuotationServiceImpl extends ServiceImpl<QuotationMapper, Quotation
 		if (!dir.exists()) {
 			dir.mkdir();
 		}
-		String filename = customerName.trim()+"_routingInfo.cfg";
+		String filename = com.liugh.util.FileUtil.safeFileName(customerName.trim())+"_routingInfo.cfg";
 		File file = new File(dir + "/" + filename);
 		try {
 			FileUtils.writeLines(file, "UTF-8", routings, false);

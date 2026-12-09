@@ -56,6 +56,9 @@ public interface CdrMapper extends BaseMapper<Cdr> {
     
     int insertCdr(@Param("tableName")String tableName,@Param("cdr") Cdr cdr);
 
+    /** ID, InMsgID, StatusCode of the CDRs of a type for the InMsgIDs given (in no order) */
+    List<Cdr> selectByInMsgIds(@Param("type") String type, @Param("ids") java.util.Collection<String> ids);
+
     /** deletes at most limit rows of cdr with CDRTime &lt; before (ms); the number deleted */
     int deleteBefore(@Param("before") long before, @Param("limit") int limit);
 }

@@ -3113,7 +3113,7 @@ public final class ThirdPartyLoginHelper {
     		MultipartEntityBuilder builder = MultipartEntityBuilder.create();
     		builder.setCharset(java.nio.charset.Charset.forName("UTF-8"));
     		builder.setMode(HttpMultipartMode.BROWSER_COMPATIBLE);
-    		//String fileName = file.getOriginalFilename();
+    		//String fileName = com.liugh.util.FileUtil.safeFileName(file.getOriginalFilename());
     		//builder.addBinaryBody("senderidFile", file.getInputStream(), ContentType.MULTIPART_FORM_DATA, fileName);// 文件流
     		//决中文乱码
     		ContentType contentType = ContentType.create(HTTP.PLAIN_TEXT_TYPE, HTTP.UTF_8);

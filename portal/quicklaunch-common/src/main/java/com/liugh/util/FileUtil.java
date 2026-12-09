@@ -230,6 +230,18 @@ public class FileUtil {
         }
     }
 
+    /**
+     * The name of an uploaded file as it may be used in a path: only the part after the last / or \ (a client sends
+     * what it likes, "../../conf/x" wrote outside the upload directory), no control characters; an empty name, "." or
+     * ".." becomes "upload" (docs/Portal安全与性能改造说明.md S5).
+     */
+    public static String safeFileName(String original) {
+        String n = original == null ? "" : original;
+        int i = Math.max(n.lastIndexOf('/'), n.lastIndexOf('\\'));
+        n = n.substring(i + 1).replaceAll("[\\x00-\\x1f\\x7f]", "").trim();
+        return n.isEmpty() || n.equals(".") || n.equals("..") ? "upload" : n;
+    }
+
     public static String saveFile(InputStream file, int type, String name, String tag) throws Exception {
         Date time = new Date();
         String fileName = fileName(time, type, name,tag);

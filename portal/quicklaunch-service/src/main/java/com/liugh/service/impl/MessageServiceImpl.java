@@ -319,14 +319,14 @@ public class MessageServiceImpl extends ServiceImpl<MessageMapper, Message> impl
 			if (!folder.exists()){
 				folder.mkdirs();
 			}
-			String packagePath = filePath +"/upload/"+file.getOriginalFilename()+".tmp";
+			String packagePath = filePath +"/upload/"+com.liugh.util.FileUtil.safeFileName(file.getOriginalFilename())+".tmp";
 			if(!ComUtil.isNull(file) && !ComUtil.isEmpty(file)) {
 	            File outFile = new File(packagePath);
 	            //拷贝文件到输出文件对象
 	            FileUtils.copyInputStreamToFile(file.getInputStream(), outFile);
 	            List<String> records = FileUtils.readLines(outFile, "UTF-8");
 	            String consume = checkFile(outFile, records, admin, content);
-	            File uploadFile = new File(filePath +"/upload/"+file.getOriginalFilename()+"."+System.currentTimeMillis());
+	            File uploadFile = new File(filePath +"/upload/"+com.liugh.util.FileUtil.safeFileName(file.getOriginalFilename())+"."+System.currentTimeMillis());
 	            FileUtils.copyFile(outFile, uploadFile);
 	            FileUtils.deleteQuietly(outFile);
 	            int batch = queryMaxBatch(ssid);
@@ -461,7 +461,7 @@ public class MessageServiceImpl extends ServiceImpl<MessageMapper, Message> impl
 	private File createPostpayUpload(MultipartFile file) throws IOException {
 		File folder = new File(filePath, "upload");
 		FileUtils.forceMkdir(folder);
-		String basename = FilenameUtils.getName(file.getOriginalFilename());
+		String basename = FilenameUtils.getName(com.liugh.util.FileUtil.safeFileName(file.getOriginalFilename()));
 		File upload = File.createTempFile("sms-" + StringUtils.defaultIfBlank(basename, "upload") + ".", ".sms", folder);
 		try (InputStream input = file.getInputStream()) {
 			FileUtils.copyInputStreamToFile(input, upload);

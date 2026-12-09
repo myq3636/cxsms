@@ -1,6 +1,7 @@
 package com.liugh.job;
 
 import java.util.List;
+import java.util.ArrayList;
 
 
 
@@ -39,6 +40,11 @@ import com.liugh.util.SsidLocalCache;
 
 import lombok.extern.slf4j.Slf4j;
 
+/**
+ * Not a leftover despite its name (docs/Portal安全与性能改造说明.md P2): CdrStatisticsSchedulerTask only counts the line
+ * statuses the DR push (ReportController) set; this task looks the lines of the last 2 hours up in cdr (kept 1-2 hours) and
+ * sets the statuses no DR was pushed for (a submit that failed). Both are needed.
+ */
 @Component
 public class BakCdrStatisticsSchedulerTask {
 	private final static Logger log = LoggerFactory.getLogger(BakCdrStatisticsSchedulerTask.class);
@@ -124,8 +130,15 @@ public class BakCdrStatisticsSchedulerTask {
 		int success = 0;
 		int failed = 0;
 		int deliveryFailed = 0;
+		// the CDRs of the batch in two queries (was two full scans of cdr a line), docs/Portal安全与性能改造说明.md P1
+		List<String> ids = new ArrayList<String>();
 		for (SmsCdrInfo smsCdrInfo : cdrInfos) {
-			Cdr submit = cdrService.selectOne(new EntityWrapper<Cdr>().where("CDRType='OUT_SUBMIT' and InMsgID='"+smsCdrInfo.getMsgId()+"'"));
+			ids.add(smsCdrInfo.getMsgId());
+		}
+		Map<String, Cdr> submits = cdrService.findByInMsgIds("OUT_SUBMIT", ids);
+		Map<String, Cdr> reports = cdrService.findByInMsgIds("OUT_DELI_REP", ids);
+		for (SmsCdrInfo smsCdrInfo : cdrInfos) {
+			Cdr submit = submits.get(smsCdrInfo.getMsgId());
 			if (submit == null || submit.getId()<0) {
 				continue;
 			}
@@ -138,7 +151,7 @@ public class BakCdrStatisticsSchedulerTask {
 				smsFileInfoService.updateById(smsFileInfo);
 				continue;
 			}
-			Cdr cdr = cdrService.selectOne(new EntityWrapper<Cdr>().where("CDRType='OUT_DELI_REP' and InMsgID='"+smsCdrInfo.getMsgId()+"'"));
+			Cdr cdr = reports.get(smsCdrInfo.getMsgId());
 		    if (cdr == null || cdr.getId() <0) {
 				continue;
 			}

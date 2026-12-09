@@ -19,6 +19,31 @@ public class JWTUtil {
     private static final long EXPIRE_TIME = 24*60*60*1000;
 
     /**
+     * 签名密钥的服务端部分（jwt.secret，启动时由 JwtSecretConfig 设置；docs/Portal安全与性能改造说明.md S1）。
+     * 原来只用用户名做密钥，知道用户名和 id 就能伪造 token；现在密钥是 serverSecret + ":" + 用户名，
+     * 改了用户名旧 token 仍会失效。没有配置时每次启动随机生成（重启后要重新登录）。
+     */
+    private static volatile String serverSecret = randomSecret();
+
+    public static void setServerSecret(String secret) {
+        serverSecret = secret == null || secret.trim().length() < 32 ? randomSecret() : secret.trim();
+    }
+
+    public static boolean isServerSecretConfigured(String secret) {
+        return secret != null && secret.trim().length() >= 32;
+    }
+
+    private static String randomSecret() {
+        byte[] b = new byte[32];
+        new java.security.SecureRandom().nextBytes(b);
+        return java.util.Base64.getEncoder().encodeToString(b);
+    }
+
+    private static Algorithm algorithm(String username) throws UnsupportedEncodingException {
+        return Algorithm.HMAC256(serverSecret + ":" + username);
+    }
+
+    /**
      * 校验token是否正确
      * @param token 密钥
      * @param secret 用户的密码
@@ -26,7 +51,7 @@ public class JWTUtil {
      */
     public static boolean verify(String token, String userNo, String secret) {
         try {
-            Algorithm algorithm = Algorithm.HMAC256(secret);
+            Algorithm algorithm = algorithm(secret);
             JWTVerifier verifier = JWT.require(algorithm)
                     .withClaim("userNo", userNo)
                     .build();
@@ -59,7 +84,7 @@ public class JWTUtil {
     public static String sign(String userNo, String secret) {
         try {
             Date date = new Date(System.currentTimeMillis()+EXPIRE_TIME);
-            Algorithm algorithm = Algorithm.HMAC256(secret);
+            Algorithm algorithm = algorithm(secret);
             // 附带username信息
             return JWT.create()
                     .withClaim("userNo", userNo)

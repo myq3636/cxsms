@@ -1,5 +1,6 @@
 package com.liugh.config;
 
+import com.alibaba.fastjson.parser.ParserConfig;
 import com.alibaba.fastjson.serializer.SerializerFeature;
 import com.alibaba.fastjson.support.config.FastJsonConfig;
 import com.alibaba.fastjson.support.spring.FastJsonHttpMessageConverter;
@@ -15,6 +16,12 @@ import java.nio.charset.Charset;
  */
 @Configuration
 public class HttpMessageConverterConfig {
+    // fastjson never creates a class named by "@type" in a request (safeMode: autoType off whatever the input);
+    // Portal does not use @type anywhere (docs/Portal安全与性能改造说明.md S6)
+    static {
+        ParserConfig.getGlobalInstance().setSafeMode(true);
+    }
+
 
     //引入Fastjson解析json，不使用默认的jackson
     //必须在pom.xml引入fastjson的jar包，并且版必须大于1.2.10

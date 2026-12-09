@@ -21,7 +21,8 @@ ALTER TABLE `cdr`
   ADD INDEX `idx_cdr_ct_type_r` (`CDRTime`, `CDRType`, `RSsID`, `StatusCode`),
   ADD INDEX `idx_cdr_ossid_tm` (`OSsID`, `TimeMark`),
   ADD INDEX `idx_cdr_status` (`StatusCode`),
-  ADD INDEX `idx_cdr_recipient` (`RecipientAddresses`);
+  ADD INDEX `idx_cdr_recipient` (`RecipientAddresses`),
+  ADD INDEX `idx_cdr_inmsgid` (`InMsgID`(64), `CDRType`);
 
 -- 1B. Swap (instead of 1A, when cdr is big): a new empty InnoDB table takes the name at once, the old one is kept.
 --     (1) the new table: the cdr statement of 2026-12-09-cdr-tables-schema.sql with the name cdr_new
@@ -81,6 +82,7 @@ ALTER TABLE `sms_file_info`
 --   AND UNIX_TIMESTAMP() * 1000 AND CDRType IN ('OUT_SUBMIT', 'OUT_DELI_REP') GROUP BY RSsID, StatusCode;
 -- EXPLAIN DELETE FROM cdr WHERE CDRTime < (UNIX_TIMESTAMP() - 3600) * 1000 LIMIT 10000;
 -- EXPLAIN SELECT StatusCode FROM cdr GROUP BY StatusCode;
+-- EXPLAIN SELECT ID, InMsgID, StatusCode FROM cdr WHERE CDRType = 'OUT_SUBMIT' AND InMsgID IN ('a', 'b');
 -- EXPLAIN UPDATE sms_cdr_info SET status = 2 WHERE msg_id = 'x' AND msisdn = 'y';
 -- EXPLAIN SELECT COUNT(file_lines) FROM sms_file_info WHERE ssid = 1 AND start_time BETWEEN 0 AND 1;
 

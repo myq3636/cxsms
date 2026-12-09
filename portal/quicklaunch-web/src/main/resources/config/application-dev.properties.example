@@ -187,3 +187,5 @@ simulator.dd.default-url=<填写>
 # the login of the /druid console
 druid.console.username=liugh
 druid.console.password=<填写>
+# the server part of the token signing key (docs/Portal安全与性能改造说明.md S1), 32+ random characters; a change logs everyone out
+jwt.secret=<填写，32 个字符以上的随机串>

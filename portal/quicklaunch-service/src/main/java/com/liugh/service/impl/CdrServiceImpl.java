@@ -207,6 +207,26 @@ public class CdrServiceImpl extends ServiceImpl<CdrMapper, Cdr> implements ICdrS
 	}
 
 	@Override
+	public Map<String, Cdr> findByInMsgIds(String type, java.util.Collection<String> ids) {
+		Map<String, Cdr> out = new HashMap<String, Cdr>();
+		List<String> all = new ArrayList<String>();
+		for (String id : ids) {
+			if (id != null && !id.isEmpty() && !all.contains(id)) {
+				all.add(id);
+			}
+		}
+		for (int i = 0; i < all.size(); i += 500) {
+			for (Cdr c : mapper.selectByInMsgIds(type, all.subList(i, Math.min(all.size(), i + 500)))) {
+				Cdr was = out.get(c.getInMsgID());
+				if (was == null || c.getId() < was.getId()) {
+					out.put(c.getInMsgID(), c);   // the lowest ID of an InMsgID (several parts of a long message)
+				}
+			}
+		}
+		return out;
+	}
+
+	@Override
 	public int insert(String tableName, Cdr cdr) {
 		// TODO Auto-generated method stub
 		return mapper.insertCdr(tableName, cdr);

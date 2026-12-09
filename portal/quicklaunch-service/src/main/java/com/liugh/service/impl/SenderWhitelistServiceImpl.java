@@ -239,13 +239,13 @@ public class SenderWhitelistServiceImpl extends ServiceImpl<SenderWhitelistMappe
 			if (!folder.exists()){
 				folder.mkdirs();
 			}
-			String packagePath = filePath +"/upload/"+file.getOriginalFilename()+".tmp";
+			String packagePath = filePath +"/upload/"+com.liugh.util.FileUtil.safeFileName(file.getOriginalFilename())+".tmp";
 			if(!ComUtil.isNull(file) && !ComUtil.isEmpty(file)) {
 	            File outFile = new File(packagePath);
 	            //拷贝文件到输出文件对象
 	            FileUtils.copyInputStreamToFile(file.getInputStream(), outFile);
 	            //String consume = checkFile(outFile, records, admin, content);
-	            File uploadFile = new File(filePath +"/upload/"+file.getOriginalFilename()+"."+System.currentTimeMillis());
+	            File uploadFile = new File(filePath +"/upload/"+com.liugh.util.FileUtil.safeFileName(file.getOriginalFilename())+"."+System.currentTimeMillis());
 	            FileUtils.copyFile(outFile, uploadFile);
 	            FileUtils.deleteQuietly(outFile);
 	            try {
@@ -281,7 +281,7 @@ public class SenderWhitelistServiceImpl extends ServiceImpl<SenderWhitelistMappe
 	                
 	            } catch (Exception e) {
 	            	e.printStackTrace();
-	            	throw new BusinessException("read file "+file.getOriginalFilename()+"failed");
+	            	throw new BusinessException("read file "+com.liugh.util.FileUtil.safeFileName(file.getOriginalFilename())+"failed");
 	            }	            	       	            
 	        }			
 		}else {
@@ -438,7 +438,7 @@ public class SenderWhitelistServiceImpl extends ServiceImpl<SenderWhitelistMappe
 
 	@Override
 	public boolean uploadWhitelistFile(AdminInfo admin, MultipartFile file, String country) throws Exception{
-        log.info("admin {} upload sender whitelist file {} ", admin.getUsername(), file.getOriginalFilename());
+        log.info("admin {} upload sender whitelist file {} ", admin.getUsername(), com.liugh.util.FileUtil.safeFileName(file.getOriginalFilename()));
 		
 		if (file.isEmpty()) {
 			throw new BusinessException("sender文件不能为空");
@@ -459,7 +459,7 @@ public class SenderWhitelistServiceImpl extends ServiceImpl<SenderWhitelistMappe
 			if (!folder.exists()){
 				folder.mkdirs();
 			}
-			String packagePath = filePath +"/upload/"+file.getOriginalFilename()+".tmp";
+			String packagePath = filePath +"/upload/"+com.liugh.util.FileUtil.safeFileName(file.getOriginalFilename())+".tmp";
 			if(!ComUtil.isNull(file) && !ComUtil.isEmpty(file)) {
 	            File outFile = new File(packagePath);
 	            //拷贝文件到输出文件对象
@@ -506,15 +506,15 @@ public class SenderWhitelistServiceImpl extends ServiceImpl<SenderWhitelistMappe
 	                
 	            } catch (Exception e) {
 	            	e.printStackTrace();
-	            	throw new BusinessException("read file "+file.getOriginalFilename()+"failed");
+	            	throw new BusinessException("read file "+com.liugh.util.FileUtil.safeFileName(file.getOriginalFilename())+"failed");
 	            }
 	            FileUtils.copyInputStreamToFile(file.getInputStream(), outFile);
-	            File uploadFile = new File(filePath +"/upload/"+System.currentTimeMillis()+"_"+file.getOriginalFilename());
+	            File uploadFile = new File(filePath +"/upload/"+System.currentTimeMillis()+"_"+com.liugh.util.FileUtil.safeFileName(file.getOriginalFilename()));
 	            
 	            FileUtils.copyFile(outFile, uploadFile);
 	            SenderWhiteFilelist senderFile = new SenderWhiteFilelist();
 	            senderFile.setCountry(country);
-	            senderFile.setFilename(file.getOriginalFilename());
+	            senderFile.setFilename(com.liugh.util.FileUtil.safeFileName(file.getOriginalFilename()));
 	            senderFile.setCreatetime(currentTime);
 	            senderFile.setUploader(admin.getUsername());
 	            whitelistFileMapper.insert(senderFile);

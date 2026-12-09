@@ -35,6 +35,8 @@ public class UserInfo extends Model<UserInfo> implements Comparable<UserInfo> {
     /**
      * 密码
      */
+    // never in a JSON answer (it was in the admin list, the login answer, the user lists), docs/Portal安全与性能改造说明.md S4
+    @com.alibaba.fastjson.annotation.JSONField(serialize = false)
     private String password;
     /**
      * mac地址支持多个，已；分割

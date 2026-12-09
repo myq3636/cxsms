@@ -30,6 +30,7 @@ import com.liugh.service.util.CountryInfoDictCacheManager;
 import com.liugh.service.util.CustomerSSIDDictCacheManager;
 import com.liugh.service.util.ThirdPartyLoginHelper;
 import com.liugh.util.ComUtil;
+import com.liugh.util.PasswordUtil;
 import com.liugh.util.FileUtil;
 import com.liugh.util.JWTUtil;
 import com.liugh.util.QuotaManagerUtil;
@@ -118,7 +119,7 @@ public class AdminInfoServiceImpl extends ServiceImpl<AdminInfoMapper, AdminInfo
 		}else {
 			info = this.selectOne(new EntityWrapper<AdminInfo>().where("username = {0}",username));
 			if (null != info) {
-				if(!verifyCode.equals(info.getPassword())) {
+				if(!PasswordUtil.matches(verifyCode, info.getPassword())) {
 					throw new BusinessException(PublicResultConstant.VERIFY_PARAM_ERROR);
 				}
 	        }else {
@@ -137,7 +138,7 @@ public class AdminInfoServiceImpl extends ServiceImpl<AdminInfoMapper, AdminInfo
 		String imgUrlFilename = username + ".jpg";
     	//info = new AdminInfo();
     	info.setUsername(username);
-    	info.setPassword(password);
+    	info.setPassword(PasswordUtil.forStorage(password));
     	info.setNickname(nickname);
     	info.setImgBase64(imgUrlFilename);
     	info.setDescrption(descrption);
@@ -181,16 +182,21 @@ public class AdminInfoServiceImpl extends ServiceImpl<AdminInfoMapper, AdminInfo
 			}
 			
 			info = this.selectOne(new EntityWrapper<AdminInfo>().where("username = {0}",username));
-			
+			// an account already registered: no new code (it was written over its password: anyone could take over a
+			// username with a code sent to a phone of theirs), docs/Portal安全与性能改造说明.md S10
+			if (null != info && (!ComUtil.isEmpty(info.getImgBase64()) || !ComUtil.isEmpty(info.getNickname())
+					|| !Integer.valueOf(0).equals(info.getStatus()) || !Integer.valueOf(0).equals(info.getRole()))) {
+				throw new BusinessException(PublicResultConstant.EXISTED_USERNAME_PASSWORD);
+			}
 			if (null != info) {
-				info.setPassword(verificationCode);
+				info.setPassword(PasswordUtil.forStorage(verificationCode));
 				if (!this.updateById(info)) {
 					throw new BusinessException("验证码保存失败");
 				}
 	        }else {
 	        	info = new AdminInfo();
 	        	info.setUsername(username);
-	        	info.setPassword(verificationCode);
+	        	info.setPassword(PasswordUtil.forStorage(verificationCode));
 	        	info.setPhoneNumber(phoneNumber);
 	        	info.setStatus(0);
 	        	info.setRole(0);
@@ -219,9 +225,10 @@ public class AdminInfoServiceImpl extends ServiceImpl<AdminInfoMapper, AdminInfo
 		}else {
 			info = this.selectOne(new EntityWrapper<AdminInfo>().where("username = {0}",username));
 			// 比较密码
-			if (ComUtil.isNull(info) || !info.getPassword().equals(pwd)) {
+			if (ComUtil.isNull(info) || !PasswordUtil.matches(pwd, info.getPassword())) {
 	            throw new BusinessException(PublicResultConstant.INVALID_USERNAME_PASSWORD);
 	        }
+			upgradePassword(info, pwd);
 			if (0 == info.getRole() && 0 == info.getStatus()){
 				// 返回空结果
 				return result;
@@ -242,6 +249,7 @@ public class AdminInfoServiceImpl extends ServiceImpl<AdminInfoMapper, AdminInfo
 		}
 		Map<String, Object> result = new HashMap<String, Object>();
 		result.put("token", JWTUtil.sign(info.getId() + "", info.getUsername()));
+		info.setPassword(null);   // not in the answer (S4)
 		result.put("adminInfo", info);
 		return result;
 	}
@@ -317,7 +325,7 @@ public class AdminInfoServiceImpl extends ServiceImpl<AdminInfoMapper, AdminInfo
 						res.setId(user.getId());
 						res.setUsername(user.getUsername());
 						res.setNickname(user.getNickname());
-						res.setPassword(user.getPassword());
+						
 						// 设置图片url
 						String newImageURL = projectURL + "images/" + user.getImgBase64();
 						res.setImgBase64(newImageURL);
@@ -431,7 +439,7 @@ public class AdminInfoServiceImpl extends ServiceImpl<AdminInfoMapper, AdminInfo
 		String newPassword = requestJson.getString("newPassword");
 		AdminInfo info = this.selectOne(new EntityWrapper<AdminInfo>().where("username = {0}",username));
 		if (!ComUtil.isNull(info)) {
-			info.setPassword(newPassword);
+			info.setPassword(PasswordUtil.forStorage(newPassword));
 			this.insertOrUpdate(info);
 		}else{
 			throw new BusinessException(PublicResultConstant.INVALID_USER);
@@ -629,5 +637,13 @@ public class AdminInfoServiceImpl extends ServiceImpl<AdminInfoMapper, AdminInfo
 			} catch (Exception e) {
 			}
 		
+	}
+
+	/** a plain text password of before that matched: stored as a hash from now on (when hashing is on), S3 */
+	private void upgradePassword(AdminInfo info, String raw) {
+		if (PasswordUtil.isHashing() && !PasswordUtil.isHashed(info.getPassword())) {
+			info.setPassword(PasswordUtil.hash(raw));
+			this.updateById(info);
+		}
 	}
 }

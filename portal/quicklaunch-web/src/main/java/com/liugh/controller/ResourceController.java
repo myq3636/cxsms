@@ -34,9 +34,9 @@ public class ResourceController {
         List<String> filePaths = new ArrayList<>();
         if(!ComUtil.isEmpty(multipartFiles) && multipartFiles.length != 0) {
             for (MultipartFile multipartFile : multipartFiles) {
-                int fileType =  FileUtil.getFileType(multipartFile.getOriginalFilename());
+                int fileType =  FileUtil.getFileType(com.liugh.util.FileUtil.safeFileName(multipartFile.getOriginalFilename()));
                 filePaths.add(
-                        FileUtil.saveFile(multipartFile.getInputStream(), fileType, multipartFile.getOriginalFilename(), null)
+                        FileUtil.saveFile(multipartFile.getInputStream(), fileType, com.liugh.util.FileUtil.safeFileName(multipartFile.getOriginalFilename()), null)
                 );
             }
         }
@@ -54,12 +54,12 @@ public class ResourceController {
         List<HashMap> filePaths = new ArrayList<>();
         if(!ComUtil.isEmpty(multipartFiles) && multipartFiles.length != 0) {
             for (MultipartFile multipartFile : multipartFiles) {
-                String postFix = multipartFile.getOriginalFilename().split("//.")[multipartFile.getOriginalFilename().split("//.").length-1];
+                String postFix = com.liugh.util.FileUtil.safeFileName(multipartFile.getOriginalFilename()).split("//.")[com.liugh.util.FileUtil.safeFileName(multipartFile.getOriginalFilename()).split("//.").length-1];
                 if(Arrays.asList(Constant.FilePostFix.IMAGES).contains(postFix)){
                     throw new BusinessException("请上传图片");
                 }
                 HashMap<String,String>  retMap = new HashMap<>();
-                String url = FileUtil.saveFile(multipartFile.getInputStream(), 1, multipartFile.getOriginalFilename(), null);
+                String url = FileUtil.saveFile(multipartFile.getInputStream(), 1, com.liugh.util.FileUtil.safeFileName(multipartFile.getOriginalFilename()), null);
                 retMap.put("url",url);
                 retMap.put("preUrl",url);
                 //大于2m时启动图片压缩

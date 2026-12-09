@@ -655,8 +655,15 @@ public class AsyncService {
 	private void doUpdateCdrStatus(SmsFileInfo smsFileInfo,
 			List<SmsCdrInfo> cdrInfos) {
 		if (cdrInfos!=null && !cdrInfos.isEmpty()) {
+			// the CDRs of the page in two queries (was two full scans of cdr a line), docs/Portal安全与性能改造说明.md P1
+			List<String> ids = new ArrayList<String>();
 			for (SmsCdrInfo smsCdrInfo : cdrInfos) {
-				Cdr submit = cdrService.selectOne(new EntityWrapper<Cdr>().where("CDRType='OUT_SUBMIT' and InMsgID='"+smsCdrInfo.getMsgId()+"'"));
+				ids.add(smsCdrInfo.getMsgId());
+			}
+			Map<String, Cdr> submits = cdrService.findByInMsgIds("OUT_SUBMIT", ids);
+			Map<String, Cdr> reports = cdrService.findByInMsgIds("OUT_DELI_REP", ids);
+			for (SmsCdrInfo smsCdrInfo : cdrInfos) {
+				Cdr submit = submits.get(smsCdrInfo.getMsgId());
 				if (submit == null || submit.getId()<0) {
 					continue;
 				}
@@ -665,7 +672,7 @@ public class AsyncService {
 					smsCdrInfoService.updateById(smsCdrInfo);
 					continue;
 				}
-				Cdr cdr = cdrService.selectOne(new EntityWrapper<Cdr>().where("CDRType='OUT_DELI_REP' and InMsgID='"+smsCdrInfo.getMsgId()+"'"));
+				Cdr cdr = reports.get(smsCdrInfo.getMsgId());
 			    if (cdr == null || cdr.getId() <0) {
 					continue;
 				}

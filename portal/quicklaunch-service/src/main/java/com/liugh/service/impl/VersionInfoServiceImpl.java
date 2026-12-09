@@ -176,7 +176,7 @@ public class VersionInfoServiceImpl extends ServiceImpl<VersionInfoMapper, Versi
 		if (!folder.exists()){
 			folder.mkdirs();
 		}
-		String packagePath = versionPath + file[0].getOriginalFilename();
+		String packagePath = versionPath + com.liugh.util.FileUtil.safeFileName(file[0].getOriginalFilename());
 		String description = requestJson.getString("description");
 		String uploader = requestJson.getString("uploader");
 		long currentTimes = System.currentTimeMillis();
@@ -184,8 +184,8 @@ public class VersionInfoServiceImpl extends ServiceImpl<VersionInfoMapper, Versi
 		
 		// 上传文件
 		if(!ComUtil.isNull(file) && !ComUtil.isEmpty(file) && file.length != 0) {
-            int fileType =  FileUtil.getFileType(file[0].getOriginalFilename());
-            FileUtil.saveFile(file[0].getInputStream(), fileType, file[0].getOriginalFilename(), null);
+            int fileType =  FileUtil.getFileType(com.liugh.util.FileUtil.safeFileName(file[0].getOriginalFilename()));
+            FileUtil.saveFile(file[0].getInputStream(), fileType, com.liugh.util.FileUtil.safeFileName(file[0].getOriginalFilename()), null);
         }
 		
 		VersionInfo versionInfo = new VersionInfo();

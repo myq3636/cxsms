@@ -65,7 +65,10 @@ CREATE TABLE IF NOT EXISTS `cdr` (
   -- 状态码下拉框（selectCodes：GROUP BY StatusCode）
   INDEX `idx_cdr_status` (`StatusCode`),
   -- 按号码查 CDR（selectCdrByReciptAddr）
-  INDEX `idx_cdr_recipient` (`RecipientAddresses`)
+  INDEX `idx_cdr_recipient` (`RecipientAddresses`),
+  -- 文件短信每一行的状态（selectByInMsgIds：InMsgID IN (...) 且 CDRType = ?）；InMsgID 是 VARCHAR(1024)，只取前 64 个字符
+  -- （docs/Portal安全与性能改造说明.md P1）
+  INDEX `idx_cdr_inmsgid` (`InMsgID`(64), `CDRType`)
 )
 COLLATE='utf8_general_ci'
 ENGINE=InnoDB;
