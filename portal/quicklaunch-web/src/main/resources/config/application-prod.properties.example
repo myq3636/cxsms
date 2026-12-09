@@ -97,3 +97,8 @@ druid.console.username=liugh
 druid.console.password=<填写>
 # the server part of the token signing key (docs/Portal安全与性能改造说明.md S1), 32+ random characters; a change logs everyone out
 jwt.secret=<填写，32 个字符以上的随机串>
+# the callbacks called without a token (DR pushes, COD messages, CM template score, simulator keepalive) only from these
+# sources: addresses or IPv4 CIDRs, comma separated; empty: every source (docs/Portal安全与性能改造说明.md S11)
+callback.allowed-sources=
+# behind a proxy: the header with the caller's address set by the proxy (X-Real-IP); empty: the connection's address
+callback.source-header=

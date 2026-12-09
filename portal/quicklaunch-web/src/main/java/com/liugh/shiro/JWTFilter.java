@@ -72,11 +72,23 @@ public class JWTFilter extends BasicHttpAuthenticationFilter {
             try {
                 executeLogin(request, response);
             } catch (Exception e) {
-                e.printStackTrace();
+                // a token that does not verify: a @Pass URL goes on without a user, any other is refused here; it went
+                // on to the controller before (only the answer was 401), docs/Portal安全与性能改造说明.md S11
+                if (Boolean.TRUE.equals(request.getAttribute(Constant.PASS_ATTRIBUTE))) {
+                    request.setAttribute("currentUser", new AdminInfo());
+                    return true;
+                }
                 responseError(request, response);
+                return false;
             }
         }
         return true;
+    }
+
+    /** isAccessAllowed has answered 401 already */
+    @Override
+    protected boolean onAccessDenied(ServletRequest request, ServletResponse response) throws Exception {
+        return false;
     }
 
     private void setUserBean(ServletRequest request, ServletResponse response, JWTToken token) {
@@ -88,16 +100,13 @@ public class JWTFilter extends BasicHttpAuthenticationFilter {
         }
         HttpServletRequest httpServletRequest = (HttpServletRequest) request;
         String requestURL = httpServletRequest.getRequestURL().toString();
-        System.out.println(requestURL);
-        if (requestURL.indexOf("/admin/") > 0){
-        	String userNo =  JWTUtil.getUserNo(token.getPrincipal().toString());
-        	System.out.println("admin id: " + userNo);
-            AdminInfo userBean = adminInfoService.selectById(userNo);
-            request.setAttribute("currentUser", userBean);
-        }else if (requestURL.indexOf("/client/") > 0){
-            String userNo =  JWTUtil.getUserNo(token.getPrincipal().toString());
-            System.out.println("user id: " + userNo);
+        // the same choice as MyRealm: a client user under /client/, an admin anywhere else
+        String userNo =  JWTUtil.getUserNo(token.getPrincipal().toString());
+        if (requestURL.indexOf("/client/") > 0){
             UserInfo userBean = userService.selectById(userNo);
+            request.setAttribute("currentUser", userBean);
+        }else {
+            AdminInfo userBean = adminInfoService.selectById(userNo);
             request.setAttribute("currentUser", userBean);
         }
     }
@@ -147,9 +156,9 @@ public class JWTFilter extends BasicHttpAuthenticationFilter {
                     //如果当前url不需要认证，则注入当前登录用户时，给一个空的
                     httpServletRequest.setAttribute("currentUser",new AdminInfo());
                     return true;
-                }else {
-                    super.preHandle(request, response);
                 }
+                // with a token: checked below as on any other URL (one that does not verify: no user), S11
+                return false;
             }
             if(StringUtils.countMatches(urlMethod, "{")>0 &&
                     StringUtils.countMatches(urlMethod, "/") == StringUtils.countMatches(split[0], "/")
@@ -159,9 +168,9 @@ public class JWTFilter extends BasicHttpAuthenticationFilter {
                     if(ComUtil.isEmpty(authorization)){
                         httpServletRequest.setAttribute("currentUser",new AdminInfo());
                         return true;
-                    }else {
-                        super.preHandle(request, response);
                     }
+                    // with a token: checked below as on any other URL (one that does not verify: no user), S11
+                    return false;
                 }
             }
         }

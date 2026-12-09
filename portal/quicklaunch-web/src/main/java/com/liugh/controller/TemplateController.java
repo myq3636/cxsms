@@ -17,7 +17,6 @@ import org.springframework.web.multipart.MultipartFile;
 import com.alibaba.fastjson.JSONObject;
 import com.liugh.annotation.CurrentUser;
 import com.liugh.annotation.Log;
-import com.liugh.annotation.Pass;
 import com.liugh.base.EnumberDTO;
 import com.liugh.base.OperatorReportResponse;
 import com.liugh.base.Result;
@@ -92,7 +91,6 @@ public class TemplateController {
     } 
 	
 	@PostMapping("/template/active")
-	@Pass
     public ResponseModel activeTemplate(@CurrentUser AdminInfo admin) throws Exception{			
 		try {
 			if(admin!=null) {

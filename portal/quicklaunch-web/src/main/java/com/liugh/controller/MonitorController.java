@@ -64,7 +64,6 @@ public class MonitorController {
     }
     
     @PostMapping("/monitor/update")
-    @Pass
     @Log(action="更新模拟器配置信息",modelName= "更新模拟器配置信息",description="更新模拟器配置信息接口")
     public ResponseModel<Map<String, Object>> updateSimulatorConfig(@CurrentUser AdminInfo admin,
             @RequestBody JSONObject requestJson) throws Exception{		
@@ -76,7 +75,6 @@ public class MonitorController {
     }
     
     @PostMapping("/monitor/simulator/status")
-    @Pass
     public ResponseModel updateStatus(@CurrentUser AdminInfo admin,
     @RequestBody JSONObject requestJson) throws Exception{
     	if("start".equalsIgnoreCase(requestJson.getString("action"))){
@@ -91,7 +89,6 @@ public class MonitorController {
     }
     
     @PostMapping("/monitor/msgcount/query")
-    @Pass
     public ResponseModel queryMsgCount(@CurrentUser AdminInfo admin,
     @RequestBody JSONObject requestJson) throws Exception{
     	Map<String, Long> result = simulatorConfigService.queryMsgCount();
@@ -99,7 +96,6 @@ public class MonitorController {
     }
     
     @PostMapping("/monitor/outmsgcount/query")
-    @Pass
     public ResponseModel queryOutMsgCount(@CurrentUser AdminInfo admin,
     @RequestBody JSONObject requestJson) throws Exception{
     	Map<String, String> result = simulatorConfigService.queryOutMsgCount();
@@ -107,7 +103,6 @@ public class MonitorController {
     }
     
     @PostMapping("/monitor/portalmsgcount/query")
-    @Pass
     public ResponseModel queryPortalMsgCount(@CurrentUser AdminInfo admin,
     @RequestBody JSONObject requestJson) throws Exception{
     	Map<String, String> result = simulatorConfigService.queryPortalMsgCount();
@@ -115,7 +110,6 @@ public class MonitorController {
     }
     
     @PostMapping("/monitor/msgcountrycount/query")
-    @Pass
     public ResponseModel queryMsgCountryCount(@CurrentUser AdminInfo admin,
     @RequestBody JSONObject requestJson) throws Exception{
     	Map<String, List<String>> result = simulatorConfigService.queryMsgCountryCount();
@@ -123,7 +117,6 @@ public class MonitorController {
     }
     
     @PostMapping("/monitor/simulator/reset")
-    @Pass
     public ResponseModel reset(@CurrentUser AdminInfo admin,
     @RequestBody JSONObject requestJson) throws Exception{
     	if("reset".equalsIgnoreCase(requestJson.getString("action"))){
@@ -140,7 +133,6 @@ public class MonitorController {
     
     
     @PostMapping("/monitor/simulator/reset/country")
-    @Pass
     public ResponseModel resetCountry(@CurrentUser AdminInfo admin,
     @RequestBody JSONObject requestJson) throws Exception{
     	if("reset".equalsIgnoreCase(requestJson.getString("action"))){
@@ -155,7 +147,6 @@ public class MonitorController {
     }
     
     @GetMapping("/monitor/rate/query")
-    @Pass
     public ResponseModel queryRate(@CurrentUser AdminInfo admin, @RequestParam(name = "ssid", defaultValue = "0", required = false) int ssid) throws Exception{		
     	int rate = simulatorConfigService.queryRate(ssid);
     	Map<String, Object> result = new HashMap<String, Object>();
@@ -166,7 +157,6 @@ public class MonitorController {
     }
     
     @GetMapping("/monitor/rate/chart")
-    @Pass
     public ResponseModel queryRateAll(@CurrentUser AdminInfo admin, @RequestParam(name = "ssid", defaultValue = "0", required = false) int ssid) throws Exception{		
     	Map<String, List<Object>> result = new HashMap<>();
     	List<Object> timeLine = new ArrayList<>();
@@ -182,7 +172,6 @@ public class MonitorController {
     }
     
     @PostMapping("/monitor/query/gap")
-    @Pass
     public ResponseModel queryGap(@CurrentUser AdminInfo admin,
     @RequestBody JSONObject requestJson) throws Exception{
     	int gap = simulatorConfigService.queryGap(admin.getSsid());
@@ -192,7 +181,6 @@ public class MonitorController {
     }
     
     @PostMapping("/monitor/reset/gap")
-    @Pass
     public ResponseModel resetGap(@CurrentUser AdminInfo admin,
     @RequestBody JSONObject requestJson) throws Exception{   	
 		if(simulatorConfigService.setGap(requestJson.getIntValue("gap"))){
@@ -220,7 +208,6 @@ public class MonitorController {
     }
     
     @PostMapping("/monitor/cmtemplate/sync")
-    @Pass
     public ResponseModel syncCmtemplate(@CurrentUser AdminInfo admin) throws Exception{       	
     	cmTemplateService.syncTemplate(admin);	
     	return ResponseHelper.successSimpleResponse();

@@ -19,7 +19,6 @@ import org.springframework.web.bind.annotation.RestController;
 import com.alibaba.fastjson.JSONObject;
 import com.baomidou.mybatisplus.plugins.Page;
 import com.liugh.annotation.CurrentUser;
-import com.liugh.annotation.Pass;
 import com.liugh.base.SMSLogging;
 import com.liugh.config.ResponseHelper;
 import com.liugh.config.ResponseModel;
@@ -69,7 +68,6 @@ public class ExcelController {
             @ApiImplicitParam(name = "endTime", value = "结束时间"
                     , dataType = "Long",paramType="query")
     })
-    @Pass
     public String excel(@RequestParam(name = "order", defaultValue = "-1", required = false) Integer order,
     		                         @RequestParam(name = "statusCode", defaultValue = "-1", required = false) Integer statusCode,
     		                         @RequestParam(name = "batch", defaultValue = "-1", required = false) Integer batch,

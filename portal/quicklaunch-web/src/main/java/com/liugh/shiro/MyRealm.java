@@ -1,6 +1,5 @@
 package com.liugh.shiro;
 
-import com.liugh.base.Constant;
 import com.liugh.entity.AdminInfo;
 import com.liugh.entity.UserInfo;
 import com.liugh.exception.UnauthorizedException;
@@ -90,11 +89,8 @@ public class MyRealm extends AuthorizingRealm {
             this.adminService = SpringContextBeanService.getBean(IAdminInfoService.class);
         }
         String token = (String) auth.getCredentials();
-        // a @Pass URL of this request (JWTFilter): not a flag shared with the other requests
-        HttpServletRequest current = ((ServletRequestAttributes) RequestContextHolder.getRequestAttributes()).getRequest();
-        if (Boolean.TRUE.equals(current.getAttribute(Constant.PASS_ATTRIBUTE))) {
-            return new SimpleAuthenticationInfo(token, token, this.getName());
-        }
+        // checked on a @Pass URL too: a token there was taken as it was, and JWTFilter took the user out of it (anyone
+        // could be any admin on /admin/admin/save), docs/Portal安全与性能改造说明.md S11
         // 解密获得username，用于和数据库进行对比
         String userNo = JWTUtil.getUserNo(token);
         if (userNo == null) {
@@ -107,12 +103,13 @@ public class MyRealm extends AuthorizingRealm {
         AdminInfo admin = null;
         UserInfo user = null;
         String username = null;
-        if (requestURL.indexOf("/admin/") > 0){
-        	admin = adminService.selectById(userNo);
-        	username = admin.getUsername();
-        }else if (requestURL.indexOf("/client/") > 0){
+        // a client user under /client/, an admin anywhere else (no user was looked up for /resource and the like, S11)
+        if (requestURL.indexOf("/client/") > 0){
         	user = userService.selectById(userNo);
-        	username = user.getUsername();
+        	username = user == null ? null : user.getUsername();
+        }else {
+        	admin = adminService.selectById(userNo);
+        	username = admin == null ? null : admin.getUsername();
         }
                 
         if (username == null) {

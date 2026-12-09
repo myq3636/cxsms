@@ -1,6 +1,6 @@
 # Portal 安全与性能改造说明
 
-> 日期：2026-12-10。对应第二轮代码检查的清单（S 是安全，P 是性能，R 是可靠性），按 S1 → S2 → S6 → S5 → P2 → P1 → S7 → S3/S4 的顺序做。另外补了检查中发现的 S10。
+> 日期：2026-12-10。对应第二轮代码检查的清单（S 是安全，P 是性能，R 是可靠性），按 S1 → S2 → S6 → S5 → P2 → P1 → S7 → S3/S4 的顺序做。另外补了检查中发现的 S10、S11（S11 在 2026-12-10 第二次提交）。
 > 代码里的注释会引用本文的编号，例如 `docs/Portal安全与性能改造说明.md S1`。
 
 ## 0. 总览
@@ -17,9 +17,9 @@
 | S3 | 密码明文存储、明文比对 | 已改：PBKDF2 哈希，旧密码在登录成功时自动转换 |
 | S4 | 管理员列表、登录结果、用户列表的返回里有密码 | 已改：任何 JSON 返回都不再带密码 |
 | S10 | 新发现：已注册账号可以重新申请注册验证码，验证码会覆盖原密码 | 已改：已注册的账号不再发验证码 |
-| S11 | 新发现：52 个接口标了 `@Pass`（免登录），其中有删除管理员、审批、改资料、上传版本这类管理操作 | **未改**，建议下一步处理，见第 11 节 |
+| S11 | 新发现：52 个接口标了 `@Pass`（免登录），其中有删除管理员、审批、改资料、上传版本这类管理操作；鉴权链还有两个漏洞：免登录接口上的 token 不校验，要登录的接口带一个错误的 token 也会执行 | 已改：33 个接口改为要登录，5 个外部回调加来源限制，鉴权链修好。见第 10 节 |
 
-**编译检查**：改动和新增的 33 个 Java 文件，在测试机 A 上用 JDK 17 `--release 8`、fastjson 1.2.83、Shiro 1.13.0 的依赖编译，133 个错误全部是原来就有的：131 个是 Lombok 生成的 `log`、getter、setter（项目的 Lombok 1.16.12 在 JDK 17 上不能运行），2 个是 `FileUtil` 用的 `sun.misc.BASE64`。新加和改动的代码没有错误。正式打包要在 JDK 8 上整体构建（见第 10 节）。
+**编译检查**：改动和新增的 33 个 Java 文件，在测试机 A 上用 JDK 17 `--release 8`、fastjson 1.2.83、Shiro 1.13.0 的依赖编译，133 个错误全部是原来就有的：131 个是 Lombok 生成的 `log`、getter、setter（项目的 Lombok 1.16.12 在 JDK 17 上不能运行），2 个是 `FileUtil` 用的 `sun.misc.BASE64`。新加和改动的代码没有错误。正式打包要在 JDK 8 上整体构建（见第 11 节）。S11 另外编译了改动的 8 个 Java 文件，36 个错误也全部是这两类。
 
 ## 1. S1：token 的签名密钥
 
@@ -51,7 +51,7 @@
 
 - `Constant`：删掉 `isPass`，换成请求属性名 `PASS_ATTRIBUTE = "com.liugh.pass"`。
 - `JWTFilter`：两处 `isPass = true` 改为 `request.setAttribute(Constant.PASS_ATTRIBUTE, Boolean.TRUE)`，只影响当前请求。
-- `MyRealm`：从当前请求（`RequestContextHolder`）读这个属性。顺带删掉了每个请求都打印 URL 的两行 `System.out.println`。
+- `MyRealm`：从当前请求（`RequestContextHolder`）读这个属性。顺带删掉了每个请求都打印 URL 的两行 `System.out.println`。（S11 又改了：`MyRealm` 不再看这个属性，免登录接口上的 token 也照常校验，见第 10 节。）
 - `AspectApiImpl`：删掉复位 `isPass` 的代码。
 
 ## 3. S6：fastjson
@@ -229,10 +229,97 @@
 
 **改动**：已经完成注册的账号，不再发验证码，返回“用户名已存在”。完成注册的判断：有昵称或头像，或者状态、角色不是 0。只发过验证码、还没完成注册的账号照常可以重发。
 
-## 10. 部署
+## 10. S11：免登录接口与鉴权链
+
+### 10.1 问题
+
+检查 `@Pass` 接口时，发现三个问题：
+
+1. **免登录的接口太多**：52 个接口标了 `@Pass`。其中有删除、审批管理员，改资料，上传、删除客户端安装包，启停模拟器，导出 CDR 等，不登录就能调用。
+2. **免登录接口上的 token 不校验**：请求带了 `Authorization` 头时，`MyRealm` 看到“免登录”就直接放行，不验签名。接着 `JWTFilter.setUserBean` 从这个 token 里取出用户 id，查出那个管理员，当作当前用户。所以 `/admin/admin/save` 这类“免登录又用当前用户”的接口，带一个写着别人 id 的 token，就能以他的身份操作。S1 改了签名也挡不住，因为这里根本不验签。
+3. **要登录的接口，带一个错误的 token 也会执行**：`JWTFilter.isAccessAllowed` 在 token 校验失败时写出“未登录”的响应，但仍返回 true，请求继续进到控制器。
+   - 用当前用户（`@CurrentUser`）的接口因为拿不到用户而报错，没有执行。
+   - 不用当前用户的接口照常执行。例如 `/admin/user/updatePwd`（改任意客户端用户的密码）、`/admin/unit/delete`、`/admin/simulator/update`、`/admin/simulator/status/update`、`/admin/routing2/*` 的几个查询，请求头里写 `Authorization: x` 就能调用。
+   - 不带 `Authorization` 头的请求会被拦住，所以平时看不出来。
+
+### 10.2 改动
+
+**鉴权链**（`JWTFilter`、`MyRealm`）：
+
+- `MyRealm`：去掉“免登录就不校验”的分支，token 一律校验签名。
+- `JWTFilter.isAccessAllowed`：token 校验失败时，
+  - 免登录接口：继续执行，但当前用户为空（`new AdminInfo()`），和不带 token 时一样。这样登录页上残留的过期 token 不影响登录。
+  - 其他接口：返回“未登录”，**并停止**，不再进控制器。另外覆盖了 `onAccessDenied`，直接返回 false（响应已经写过了）。
+- `verificationPassAnnotation`：免登录接口带 token 时，不再在这里调一次 `super.preHandle`，交给后面统一校验（原来同一个 token 会校验两次）。
+- 用户的查找：`/client/` 下按客户端用户查，其他地址一律按管理员查。原来只认 `/admin/` 和 `/client/`，`/resource`、`/thumbnail` 等地址查不到用户，全靠上面第 3 个漏洞才能调用；现在管理员登录后可以正常调用。`setUserBean` 也按同样的规则，顺带删掉了 3 行 `System.out.println`。
+- 管理员或用户已被删除时（查不到），按校验失败处理，原来会抛空指针。
+
+**33 个接口去掉 `@Pass`**，改为要登录：
+
+| 类别 | 接口（前缀 `/api/v1`） | 调用方 |
+| --- | --- | --- |
+| 页面在用，14 个 | `/admin/admin/confirm`、`/admin/admin/delete`、`/admin/admin/save`、`/admin/admin/info`、`/admin/vendorrp/delete`、`/admin/message/delete`、`/admin/monitor/cmtemplate/sync`、`/admin/user/infoList`、`/admin/user/group`、`/admin/code/list`、`/admin/app/clickinfo`、`/admin/user/excel`、`/admin/sms/download`、`/admin/detailcdrbycondition/download` | 超级管理员页、个人资料、通道 RP、历史消息、CM 模板、用户、用户分组、日报、首页、各报表和下载页。这些页面都带 token：`xadmin.js` 有全局的 `beforeSend`，各请求里也写了 `Authorization` |
+| 没有调用方，19 个 | `/admin/version/upload`、`/admin/version/delete`、`/admin/message/create`、`/admin/template/active`、`/admin/failcdr/download`、`/admin/sms/customer/download`、`/admin/routing/showRoutingCompare`，模拟器的 `/admin/monitor/update`、`simulator/status`、`simulator/reset`、`simulator/reset/country`、`reset/gap`、`msgcount/query`、`outmsgcount/query`、`portalmsgcount/query`、`msgcountrycount/query`、`rate/query`、`rate/chart`、`query/gap` | `app/` 的页面、网关代码、A 和 B 的网关配置、A 上的模拟器目录里都没有找到调用 |
+
+`/admin/message/create` 的当前用户参数原来是 `UserInfo`，但 `/admin/` 下注入的是 `AdminInfo`，参数类型对不上，这个接口原来不能正常调用。改为 `AdminInfo`（方法里没有用到它）。
+
+**保留免登录的 19 个**：
+
+| 类别 | 接口 |
+| --- | --- |
+| 管理员登录前，8 个 | `/admin/admin/login`、`login/verify`、`login/resend`、`register`、`send/sms`、`forgetpassword`、`resetpwd`（要有邮件里 5 分钟有效的短码），以及 `logout`（token 过期了也能退出；方法里没有副作用） |
+| 客户端 App，5 个 | `/client/user/login`、`/client/user/register`、`/client/user/forgetpassword`、`/client/version/query`、`/client/update`（后两个是查版本，只读） |
+| 采集程序，1 个 | `/gw/metrics/ingest`（有签名校验） |
+| 外部回调，5 个 | `/admin/user/report`、`/admin/message/delivery`（DR 推送，更新文件短信的状态）、`/admin/codapp/receive`（COD 消息）、`/admin/monitor/cmtemplate/status`（CM 模板的质量分）、`/admin/monitor/keepalive`（模拟器心跳） |
+
+**外部回调的来源限制**：新增 `config/CallbackSourceConfig`，给上面 5 个回调接口加一个过滤器。
+
+| 配置项 | 默认 | 作用 |
+| --- | --- | --- |
+| `callback.allowed-sources` | 空 | 允许的来源：IP（IPv4、IPv6）或 IPv4 网段（如 `172.19.4.0/24`），逗号分隔。**为空时对所有来源开放，和原来一样**，启动时记一条 WARN。写错（不是地址、网段位数超范围、写了域名）时 Portal 启动失败，不会悄悄放开 |
+| `callback.source-header` | 空 | Portal 在 nginx 等代理后面时，填代理写入的来源地址头，例如 `X-Real-IP`；`X-Forwarded-For` 取第一个地址。为空时取连接的地址。这个头必须由代理覆盖写入，否则调用方可以自己伪造 |
+
+不在列表里的来源返回 403 `{"code":403,"msg":"source not allowed"}`，并记一条 WARN，写明来源地址和连接地址，方便补配置。配置项已写入网关仓库 `docs/配置项说明.md` 6.10，两个 `.example` 和本地的真实配置文件都加了（值为空）。
+
+### 10.3 验证（A 上）
+
+**鉴权链**：用改后的 `JWTFilter`、`MyRealm` 和 Shiro 1.13.0 搭了一条和正式环境一样的过滤链（`/**` 走 `jwt`），管理员查询换成一个只认 id 7（alice）的替身，同一组请求分别跑改前（HEAD）和改后的代码：
+
+| 请求 | 改前 | 改后 |
+| --- | --- | --- |
+| 要登录的接口，不带 token | 拦住 | 拦住 |
+| 要登录的接口，`Authorization: garbage` | **进入控制器** | 拦住 |
+| 要登录的接口，按旧方式（只用用户名）伪造的 token | **进入控制器** | 拦住 |
+| 要登录的接口，有效 token | 进入，当前用户 alice | 进入，当前用户 alice |
+| `/resource`，有效的管理员 token | 进入，没有当前用户 | 进入，当前用户 alice |
+| 免登录接口，不带 token | 进入，当前用户为空 | 进入，当前用户为空 |
+| 免登录接口，伪造的 token | **进入，当前用户 alice** | 进入，当前用户为空 |
+| 免登录接口，`Authorization: garbage` | 进入，没有当前用户 | 进入，当前用户为空 |
+| 免登录接口，有效 token | 进入，当前用户 alice | 进入，当前用户 alice |
+
+**来源限制**（规则 `172.19.4.0/24, 10.1.2.3, 2001:db8::1`）：
+
+| 来源 | 结果 |
+| --- | --- |
+| `172.19.4.38`、`10.1.2.3`、`2001:db8::1`、`::ffff:172.19.4.9` | 放行 |
+| `172.19.5.1`、`10.1.2.4`、`2001:db8::2`、域名、空 | 403 |
+| 规则为空 | 全部放行 |
+| 规则写成 `300.1.1.1`、`1.2.3.0/33`、`host.name` | 启动时报错 |
+| `X-Real-IP: 172.19.4.38`（连接来自 127.0.0.1） | 放行 |
+| `X-Real-IP: 8.8.8.8`；或配了 `X-Real-IP` 但请求里没有这个头 | 403 |
+| `X-Forwarded-For: 10.1.2.3, 9.9.9.9` | 放行（取第一个） |
+
+**编译**：改动的 8 个 Java 文件编译出 36 个错误，全部是原来就有的 Lombok、`sun.misc` 两类。
+
+### 10.4 上线以后要留意
+
+- 如果有页面以外的脚本或工具在调用那 33 个接口，会收到“未登录”。Portal 的日志里能看到请求地址，确认后可以让它带 token，或者把那个接口加回 `@Pass`（再按 10.2 的方式加来源限制）。
+- 外部回调先不配 `callback.allowed-sources`，行为和原来一样。确认了调用方的地址后再配上：推 DR 的网关或 CM、COD、模拟器。配好以后看日志里有没有 `callback ... refused`。
+
+## 11. 部署
 
 1. **构建**：在 JDK 8 上整体构建（`mvn package`）。会下载 fastjson 1.2.83、Shiro 1.13.0 的依赖。本地没有 JDK，A 上的 JDK 17 跑不了 Lombok 1.16.12，这次只做了单文件编译检查，没有打出完整的包。
-2. **配置**：服务器上的 `application-prod.properties` 加 `jwt.secret`（32 个字符以上的随机串，本地的真实配置文件里有一个现成的）。
+2. **配置**：服务器上的 `application-prod.properties` 加 `jwt.secret`（32 个字符以上的随机串，本地的真实配置文件里有一个现成的）；加 `callback.allowed-sources=`、`callback.source-header=`，先留空（S11，第 10.4 节）。
 3. **数据库**：
    - 执行 `db/2026-12-10-password-columns.sql`，按它生成的 ALTER 加宽两个密码列。要在新 Portal 启动前做；如果启动后才做，再重启一次 Portal。
    - `cdr` 的 `idx_cdr_inmsgid` 索引：已经包含在 `db/2026-12-09-cdr-tables-migrate.sql` 第 1 步里。如果 `cdr` 的迁移已经做过，单独执行 `ALTER TABLE cdr ADD INDEX idx_cdr_inmsgid (InMsgID(64), CDRType);`。
@@ -240,13 +327,13 @@
    - 日志里有 `password hashing on`，没有 `jwt.secret` 的 WARN。
    - 用一个管理员登录，再查 `admin_info`，这个账号的密码应以 `pbkdf2$` 开头。
    - 打开超级管理员的管理员列表，密码列显示 `******`。
+   - 不登录访问 `/api/v1/admin/admin/info`，应返回“未登录”；登录后各页面照常可用（S11）。
 5. **通知用户**：上线后所有人要重新登录一次（S1）。
 
-## 11. 还没做的
+## 12. 还没做的
 
 | # | 问题 | 建议 |
 | --- | --- | --- |
-| **S11** | **52 个接口标了 `@Pass`（不用登录）**。除了登录、注册、忘记密码、采集程序上报这些本来就该免登录的，还有：删除管理员 `/admin/admin/delete`、审批管理员 `/admin/admin/confirm`、改资料 `/admin/admin/save`、用户分组和列表 `/admin/user/group`、`/admin/user/infoList`、上传和删除版本 `/admin/version/upload`、`/admin/version/delete`、删除消息 `/admin/message/delete`、删除路由 `/admin/vendorrp/delete`、各种下载和监控查询等 | **建议下一步就做**。逐个确认哪些是故意免登录的，其余去掉 `@Pass`，同时确认对应页面会带 token |
 | S8 | 跨域允许任意来源，并且允许带凭证（`CorsConfig`，`AdminController`、`IOtools` 里手写的 `Access-Control-Allow-Origin: *`） | 只允许 Portal 自己的地址。现在页面和接口在同一个地址（`globalHost = ''`），改起来简单 |
 | S9 | Spring Boot 1.5.1、MySQL 驱动 5.1.38、Guava 17/18 等依赖太旧 | 工作量和风险都大，单独规划 |
 | P3 | 文件短信状态刷新：按页号翻页，每页都重新 `count`；每处理一页就把整个文件重新统计一遍；2 小时、3 小时、1 天三个方法几乎一样 | 合成一个方法，按 id 翻页，整个文件处理完再统计一次 |
@@ -254,5 +341,6 @@
 | R2 | 68 处 `System.out.print`、74 处 `printStackTrace()` | 改为 logger |
 | R3 | 17 处 SQL 用字符串拼接（`where("batch=" + …)` 等） | 目前拼进去的都是数据库里的值，改成参数 |
 | — | `ShiroConfig` 的过滤规则用 `HashMap`，顺序不确定；swagger 的 `anon` 可能不生效 | 先确认正式环境是否需要 swagger（第 7 节） |
+| — | 外部回调的调用方和地址 | 确认后配 `callback.allowed-sources`（第 10.4 节） |
 | — | `FileUtil` 用 `sun.misc.BASE64Encoder/Decoder`，JDK 9 以上编译不过 | 换成 `java.util.Base64`，结果一样 |
 | — | 原来的检查清单建议用 BCrypt，实际用的是 PBKDF2 | JDK 自带，不增加依赖，安全性相当 |

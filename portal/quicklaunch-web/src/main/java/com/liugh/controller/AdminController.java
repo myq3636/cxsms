@@ -282,7 +282,6 @@ public class AdminController {
             @ApiImplicitParam(name = "endTime", value = "结束时间"
                     , dataType = "Long",paramType="query")
     })
-    @Pass
     public ResponseModel findInfoList(@RequestParam(name = "pageIndex", defaultValue = "1", required = false) Integer pageIndex,
                                      @RequestParam(name = "pageSize", defaultValue = "10", required = false) Integer pageSize,
                                      @RequestParam(name = "cdrType", defaultValue = "", required = false) String cdrType,
@@ -369,7 +368,6 @@ public class AdminController {
     }
     
     @GetMapping("/routing/showRoutingCompare")
-    @Pass
     public ResponseModel showRoutingCompare(                                     
                                      @RequestParam(name = "ssid", defaultValue = "", required = true) int ssid,
                                      @RequestParam(name = "file", required = false) String file,
@@ -418,7 +416,6 @@ public class AdminController {
     }
     
     @PostMapping("/sms/download")
-    @Pass
     public String downloadZip(@RequestParam(name = "ssid", defaultValue = "-1", required = false) Integer ssid,
             @RequestParam(name = "startTime", defaultValue = "", required = true) String startTimeDate,
             @RequestParam(name = "endTime", defaultValue = "", required = true) String endTimeDate,
@@ -474,7 +471,6 @@ public class AdminController {
     }
     
     @PostMapping("/failcdr/download")
-    @Pass
     public String downloadFailedCDRZip(@RequestParam(name = "ssid", defaultValue = "-1", required = false) Integer ssid,
     		@RequestParam(name = "rssid", defaultValue = "-1", required = false) Integer rssid,
             @RequestParam(name = "startTime", defaultValue = "", required = true) String startTimeDate,
@@ -525,7 +521,6 @@ public class AdminController {
     }
     
     @PostMapping("/sms/customer/download")
-    @Pass
     public String downloadCustomerZip(@CurrentUser AdminInfo admin, 
             @RequestParam(name = "startTime", defaultValue = "", required = true) String startTimeDate,
             @RequestParam(name = "endTime", defaultValue = "", required = true) String endTimeDate,
@@ -1439,7 +1434,6 @@ public class AdminController {
             @ApiImplicitParam(name = "endTime", value = "结束时间"
                     , dataType = "Long",paramType="query")
     })
-    @Pass
     public ResponseModel group(@RequestParam(name = "groupName", defaultValue = "", required = true) String groupName,
                                      @RequestParam(name = "userIds", defaultValue = "", required = false) String userIds,
                                      @RequestParam(name = "isRegister", defaultValue = "-1", required = false) Integer isRegister,
@@ -1597,7 +1591,6 @@ public class AdminController {
 	
 	@GetMapping("/admin/info")
     @Log(action="查看管理员信息",modelName= "管理员管理模块",description="查看管理员信息接口")
-    @Pass
     public ResponseModel<Map<String, Object>> showInfo(@CurrentUser AdminInfo admin) throws Exception{
         return ResponseHelper.buildSuccessfulResponseModel(adminInfoService.showAdminInfo(admin));
     }
@@ -1608,7 +1601,6 @@ public class AdminController {
         @ApiImplicitParam(name = "requestJson", value = "{\"password\":\"123456\"，\"nickname\":\"XiaoMing\",\"imgBase64\":\"xxxxxx\",\"description\":\"管理员\",\"phoneNumber\":\"13888888888\"}"
                 , required = true, dataType = "String",paramType="body")
 	})
-    @Pass
     public ResponseModel<Map<String, Object>> save(@CurrentUser AdminInfo admin,
             @RequestBody JSONObject requestJson) throws Exception{
 		adminInfoService.save(admin, requestJson);
@@ -1636,7 +1628,6 @@ public class AdminController {
         @ApiImplicitParam(name = "requestJson", value = "{\"username\":\"13888888888\"}"
                 , required = true, dataType = "String",paramType="body")
 	})
-    @Pass
     public ResponseModel<Map<String, Object>> confirm(@RequestBody JSONObject requestJson) throws Exception{
 		adminInfoService.confirm(requestJson);
 		return ResponseHelper.successSimpleResponse("管理员申请审批成功！");
@@ -1647,7 +1638,6 @@ public class AdminController {
         @ApiImplicitParam(name = "requestJson", value = "{\"username\":\"13888888888\"}"
                 , required = true, dataType = "String",paramType="body")
 	})
-    @Pass
     public ResponseModel<Map<String, Object>> deleteAdmin(@RequestBody JSONObject requestJson) throws Exception{
 		adminInfoService.delete(requestJson);
 		return ResponseHelper.successSimpleResponse("删除管理员申请成功！");
@@ -1743,8 +1733,7 @@ public class AdminController {
     })
     @PostMapping("/message/create")
     @Log(action="创建消息",modelName= "消息管理模块",description="创建消息接口")
-	@Pass
-	public ResponseModel<Map<String, Object>> create(@CurrentUser UserInfo user, @RequestBody JSONObject requestJson) throws Exception{
+	public ResponseModel<Map<String, Object>> create(@CurrentUser AdminInfo admin, @RequestBody JSONObject requestJson) throws Exception{
 		messageService.createMessage(requestJson);
         return ResponseHelper.successSimpleResponse("创建消息成功！");
     }
@@ -1756,7 +1745,6 @@ public class AdminController {
     })
     @PostMapping("/message/delete")
     @Log(action="删除消息",modelName= "消息管理模块",description="删除消息接口")
-	@Pass
 	public ResponseModel<Map<String, Object>> deleteMessage(@RequestBody JSONObject requestJson) throws Exception{
 		messageService.deleteMessage(requestJson);
         return ResponseHelper.successSimpleResponse("删除消息成功！");
@@ -1765,7 +1753,6 @@ public class AdminController {
 	@ApiOperation(value="查询组名称列表", notes="",produces = "application/json")
 	@GetMapping("/code/list")
     @Log(action="查询组名称列表",modelName= "消息管理模块",description="查询组名称列表接口")
-	@Pass
     public ResponseModel<Map<String, Object>> queryStatusList() throws Exception{
 		return ResponseHelper.buildSuccessfulResponseModel(cdrService.selectCodes());
     }
@@ -1782,7 +1769,6 @@ public class AdminController {
 	})
 	@PostMapping("/version/upload")
 	@Log(action="版本上传",modelName= "版本管理模块",description="版本上传接口")
-	@Pass
     public ResponseModel<Map<String, Object>> upload(@RequestParam("file")MultipartFile[] file, @RequestBody JSONObject requestJson) throws Exception{
 		versionService.upload(file, requestJson);
     	return ResponseHelper.successSimpleResponse("上传版本成功！");
@@ -1794,7 +1780,6 @@ public class AdminController {
 	})
 	@PostMapping("/version/delete")
 	@Log(action="版本删除",modelName= "版本管理模块",description="版本删除接口")
-	@Pass
     public ResponseModel<Map<String, Object>> deleteVersion(@RequestBody JSONObject requestJson) throws Exception{
     	versionService.delete(requestJson);
 		return ResponseHelper.successSimpleResponse("删除版本成功！");
@@ -1830,7 +1815,6 @@ public class AdminController {
     @ApiOperation(value="APP点击信息", notes="",produces = "application/json")
     @GetMapping("/app/clickinfo")
     @Log(action="APP点击信息查询",modelName= "APP点击管理模块",description="APP点击信息查询接口")
-	@Pass
 	public ResponseModel<Map<String, Object>> queryAppClickInfo() throws Exception{
 		return ResponseHelper.buildSuccessfulResponseModel(cdrService.getCdrStatus());
     }
@@ -1979,7 +1963,6 @@ public class AdminController {
     }
     
     @PostMapping("/detailcdrbycondition/download")
-    @Pass
     public String downloadDetailCDRZip(@RequestParam(name = "ossid", defaultValue = "0", required = false) String ssid,
             @RequestParam(name = "rssid", defaultValue = "0", required = false) String rssid,
             @RequestParam(name = "toCountry", defaultValue = "0", required = false) String toCountry,
