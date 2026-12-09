@@ -186,6 +186,8 @@ layui.use(['layer', 'form'], function () {
             excludePhonePrefix: layerVal() === 'op' ? '' : v.excludePhonePrefix, templateId: v.templateId,
             templateBySender: v.templateBySender ? 1 : 0, remark: v.remark
         };
+        // 打开时读到的修改时间：别人在这之后改过，就不保存（docs/Portal新版路由页面优化.md 3）
+        if (!copy && rule) body.updatedAt = rule.updatedAt;
         RV2.api('POST', '/rule/save', body, function (r) {
             if (r.errors && r.errors.length) {
                 $('#msg').html(r.errors.map(RV2.esc).join('<br>'));

@@ -123,11 +123,12 @@ layui.use(['layer', 'form', 'laypage', 'element'], function () {
     $('#rows').on('click', '.del', function () {
         var id = $(this).data('id');
         layer.confirm('删除这条规则（连同它的号码）？发布后才从网关上去掉。', function (idx) {
-            RV2.api('POST', '/rule/delete', { id: id }, function () { layer.close(idx); load(); });
+            RV2.api('POST', '/rule/delete', { id: id, updatedAt: RV2.updatedAtOf(rows, id) }, function () { layer.close(idx); load(); });
         });
     });
     $('#rows').on('click', '.revert', function () {
-        RV2.api('POST', '/rule/revert', { id: $(this).data('id') }, function (d, res) { layer.msg(res.message || '已撤销'); load(); });
+        var id = $(this).data('id');
+        RV2.api('POST', '/rule/revert', { id: id, updatedAt: RV2.updatedAtOf(rows, id) }, function (d, res) { layer.msg(res.message || '已撤销'); load(); });
     });
     $('#import').on('click', function () {
         if (!customer) { layer.msg('先选客户'); return; }

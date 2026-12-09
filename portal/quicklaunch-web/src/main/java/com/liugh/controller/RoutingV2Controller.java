@@ -19,6 +19,7 @@ import com.liugh.config.ResponseHelper;
 import com.liugh.config.ResponseModel;
 import com.liugh.entity.AdminInfo;
 import com.liugh.service.IRoutingV2Service;
+import com.liugh.service.impl.RoutingV2ServiceImpl;
 
 /**
  * 新版路由页面的接口（docs/Portal新版路由页面设计.md 第 9 节）：/api/v1/admin/routing2/*。
@@ -79,14 +80,14 @@ public class RoutingV2Controller {
     @Log(action = "删除路由规则", modelName = "新版路由", description = "删除路由规则（发布后生效）")
     public ResponseModel delete(@CurrentUser AdminInfo admin, @RequestBody JSONObject req) {
         if (!canEdit(admin)) return denied();
-        return done(service.delete(admin, req.getIntValue("id")));
+        return done(service.delete(admin, req.getIntValue("id"), RoutingV2ServiceImpl.expected(req)));
     }
 
     @PostMapping("/rule/revert")
     @Log(action = "撤销路由规则的修改", modelName = "新版路由", description = "撤销未发布的修改")
     public ResponseModel revert(@CurrentUser AdminInfo admin, @RequestBody JSONObject req) {
         if (!canEdit(admin)) return denied();
-        String note = service.revert(admin, req.getIntValue("id"));
+        String note = service.revert(admin, req.getIntValue("id"), RoutingV2ServiceImpl.expected(req));
         return note == null || note.startsWith("规则已恢复") ? ResponseHelper.successSimpleResponse(note == null ? "已撤销" : note)
                 : ResponseHelper.validationFailure(note);
     }

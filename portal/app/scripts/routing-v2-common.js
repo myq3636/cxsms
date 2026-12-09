@@ -155,20 +155,42 @@ var RV2 = (function () {
                 layer.alert(esc(r.error), { icon: 2 });
                 return;
             }
-            var box = layer.open({ type: 1, title: '发布进度', area: ['600px', '360px'], closeBtn: 0,
+            // 最多等 90 秒（各 Core 最多 40 秒，再加 reload 和恢复的时间）；连续 5 次读不到状态也停（docs/Portal新版路由页面优化.md 2）
+            var started = new Date().getTime(), misses = 0, poll = null, finished = false;   // finished: a request still out does not show a 2nd box
+            function stop(title, text) {
+                if (finished) return;
+                finished = true;
+                clearInterval(poll);
+                layer.close(box);
+                layer.open({ type: 1, title: title, area: ['640px', '380px'],
+                    content: '<div style="padding:15px;white-space:pre-wrap;color:#FF5722">' + esc(text) + '</div>', end: after });
+            }
+            var box = layer.open({ type: 1, title: '发布进度', area: ['600px', '360px'],
+                cancel: function () { finished = true; clearInterval(poll); after(); },
                 content: '<div id="rv2Progress" style="padding:15px;white-space:pre-wrap">已上传，已发送 RELOAD_ROUTING，等各 Core 加载（最多 40 秒）……</div>' });
-            var poll = setInterval(function () {
+            poll = setInterval(function () {
                 api('GET', '/publish/status', { id: r.id }, function (s) {
-                    if (s.result && s.result !== 'running') {
+                    misses = 0;
+                    if (!s.result || s.result === 'running') {
+                        if (new Date().getTime() - started > 90000) {
+                            stop('发布结果未知', '90 秒还没有结果：Portal 可能还在等各 Core 加载，也可能中途重启过。\n稍后在“发布记录”里查看这次发布（#' + r.id + '）的结果，' +
+                                '或看规则页面上各 Core 的加载状态。');
+                        }
+                        return;
+                    }
+                    if (!finished) {
+                        finished = true;
                         clearInterval(poll);
-                        var text = { ok: '发布成功，各 Core 已加载', failed: '加载失败：网关保留这个文件原来的规则，改正后再发布', timeout: '超时：有 Core 还没加载', unknown: '已上传并 reload，但没有 Core 的加载记录，未确认' }[s.result] || s.result;
+                        var text = { ok: '发布成功，各 Core 已加载', failed: '加载失败，各 Core 仍用原来的规则。网关上的文件是否已恢复为发布前的内容见下面；改正后再发布', interrupted: 'Portal 中途重启，没有确认结果：看各 Core 的加载状态，有问题改正后重新发布', timeout: '超时：有 Core 还没加载', unknown: '已上传并 reload，但没有 Core 的加载记录，未确认' }[s.result] || s.result;
                         $('#rv2Progress').text(text + '\n\n' + (s.detail || ''));
                         layer.close(box);
                         layer.open({ type: 1, title: '发布结果', area: ['640px', '380px'],
                             content: '<div style="padding:15px;white-space:pre-wrap;' + (s.result === 'ok' ? 'color:#009688' : 'color:#FF5722') + '">' + esc(text) + '</div><div style="padding:0 15px;white-space:pre-wrap">' + esc(s.detail || '') + '</div>',
                             end: after });
                     }
-                }, function () { });
+                }, function () {
+                    if (++misses >= 5) stop('发布结果未知', '连续 5 次读不到发布状态（网络或 Portal 重启）。稍后在“发布记录”里查看这次发布（#' + r.id + '）的结果。');
+                });
             }, 2000);
         });
     }
@@ -261,6 +283,11 @@ var RV2 = (function () {
         });
     }
 
-    return { base: base, api: api, loadBase: loadBase, price: price, countryName: countryName, esc: esc, statusColor: statusColor,
+        /** 列表里这条规则的修改时间：删除、撤销时带上，别人改过就不执行（docs/Portal新版路由页面优化.md 3） */
+    function updatedAtOf(rows, id) {
+        for (var i = 0; i < rows.length; i++) if (String(rows[i].id) === String(id)) return rows[i].updatedAt;
+        return undefined;
+    }
+    return { base: base, api: api, updatedAtOf: updatedAtOf, loadBase: loadBase, price: price, countryName: countryName, esc: esc, statusColor: statusColor,
         coreLine: coreLine, publishFlow: publishFlow, importFlow: importFlow, historyTab: historyTab, channelTab: channelTab };
 })();

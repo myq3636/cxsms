@@ -7,6 +7,7 @@ layui.use(['layer', 'form'], function () {
     var file = decodeURIComponent((/[?&]file=([^&]+)/.exec(location.search) || [])[1] || '');
     var id = parseInt((/[?&]id=(\d+)/.exec(location.search) || [])[1] || '0', 10);
     var fileText = null;   // 上传文件的内容（不放进文本框）
+    var loaded = null;     // 打开时读到的规则（保存时带上它的修改时间）
 
     RV2.loadBase(function () {
         if (!id) {
@@ -16,7 +17,7 @@ layui.use(['layer', 'form'], function () {
             return;
         }
         RV2.api('GET', '/rules', { file: file }, function (r) {
-            for (var k = 0; k < r.rules.length; k++) if (r.rules[k].id === id) fill(r.rules[k]);
+            for (var k = 0; k < r.rules.length; k++) if (r.rules[k].id === id) { loaded = r.rules[k]; fill(loaded); }
             form.render();
         });
     });
@@ -118,6 +119,8 @@ layui.use(['layer', 'form'], function () {
             sender: v.sender, excludeSender: v.excludeSender, keywordId: v.keywordId, excludeKeywordId: v.excludeKeywordId,
             templateId: v.templateId, templateBySender: v.templateBySender ? 1 : 0, remark: v.remark
         };
+        // 打开时读到的修改时间：别人在这之后改过，就不保存（docs/Portal新版路由页面优化.md 3）
+        if (loaded) body.updatedAt = loaded.updatedAt;
         RV2.api('POST', '/rule/save', body, function (r) {
             if (r.errors && r.errors.length) {
                 $('#msg').html(r.errors.map(RV2.esc).join('<br>'));

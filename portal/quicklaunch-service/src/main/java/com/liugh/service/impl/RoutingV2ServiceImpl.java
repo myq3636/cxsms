@@ -20,6 +20,8 @@ import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 
+import javax.annotation.PostConstruct;
+
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -595,6 +597,11 @@ public class RoutingV2ServiceImpl implements IRoutingV2Service {
             errors.add("规则 " + id + " 不存在（可能已发布删除）");
             return res;
         }
+        // changed by someone else after this page read it: not written over, docs/Portal新版路由页面优化.md 3
+        if (old != null && o.containsKey("updatedAt") && !sameTime(old.getUpdatedAt(), expected(o))) {
+            errors.add(changedMeanwhile(old));
+            return res;
+        }
         int ossid = ossidOf(file);
         if (ossid < 0) {
             errors.add("找不到客户 " + customerOf(file));
@@ -635,9 +642,10 @@ public class RoutingV2ServiceImpl implements IRoutingV2Service {
     }
 
     @Override
-    public String delete(AdminInfo admin, int id) {
+    public String delete(AdminInfo admin, int id, Long updatedAt) {
         RoutingRule r = ruleMapper.selectById(id);
         if (r == null) return "规则不存在";
+        if (updatedAt != null && !sameTime(r.getUpdatedAt(), updatedAt)) return changedMeanwhile(r);
         if (r.getStatus() == RoutingRule.ADDED) {
             ruleMapper.deleteAllNumbers(id);
             ruleMapper.deleteById(id);
@@ -654,9 +662,10 @@ public class RoutingV2ServiceImpl implements IRoutingV2Service {
     }
 
     @Override
-    public String revert(AdminInfo admin, int id) {
+    public String revert(AdminInfo admin, int id, Long updatedAt) {
         RoutingRule r = ruleMapper.selectById(id);
         if (r == null) return "规则不存在";
+        if (updatedAt != null && !sameTime(r.getUpdatedAt(), updatedAt)) return changedMeanwhile(r);
         if (r.getStatus() == RoutingRule.ADDED) {
             ruleMapper.deleteAllNumbers(id);
             ruleMapper.deleteById(id);
@@ -676,8 +685,10 @@ public class RoutingV2ServiceImpl implements IRoutingV2Service {
 
     // ---- 预览、发布 ----
 
+    /** the last publish whose file stayed on the gateway: a failed one was put back (restore), docs/Portal新版路由页面优化.md 1 */
     private RoutingPublish lastPublish(String file) {
-        List<RoutingPublish> l = publishMapper.selectList(new EntityWrapper<RoutingPublish>().eq("file_name", file).orderBy("id", false).last("LIMIT 1"));
+        List<RoutingPublish> l = publishMapper.selectList(new EntityWrapper<RoutingPublish>().eq("file_name", file).ne("result", "failed")
+                .orderBy("id", false).last("LIMIT 1"));
         return l == null || l.isEmpty() ? null : l.get(0);
     }
 
@@ -876,13 +887,20 @@ public class RoutingV2ServiceImpl implements IRoutingV2Service {
             if (manual) detail.add("覆盖了网关上手工修改的内容（已确认）");
             // 第一次发布先备份网关上的原文件（第 11 节问题 8）
             boolean backup = lastPublish(file) == null;
+            // what each file was before: put back when the Cores do not load this publish (docs/Portal新版路由页面优化.md 1)
+            final Map<String, String> undo = new LinkedHashMap<String, String>();
+            undo.put(relPath(file), files.read(relPath(file)));
             files.write(relPath(file), text, backup ? ts : null);
             if (backup) detail.add("原文件备份为 " + relPath(file) + ".bak." + ts + "（如有）");
-            if (Boolean.TRUE.equals(p.get("opFile")) && files.moveAside(customerOf(file) + "_OP_routingInfo.cfg", ts)) {
-                detail.add(customerOf(file) + "_OP_routingInfo.cfg 改名为 .bak." + ts);
+            if (Boolean.TRUE.equals(p.get("opFile"))) {
+                String op = customerOf(file) + "_OP_routingInfo.cfg", opText = files.read(op);
+                if (files.moveAside(op, ts)) {
+                    undo.put(op, opText);
+                    detail.add(op + " 改名为 .bak." + ts);
+                }
             }
             if (Boolean.TRUE.equals(p.get("mainHasNumbers"))) {
-                detail.add(stripNumbersFromMain(admin, customerOf(file), ts));
+                detail.add(stripNumbersFromMain(admin, customerOf(file), ts, undo));
             }
             RoutingPublish row = new RoutingPublish();
             row.setFileName(file);
@@ -906,10 +924,11 @@ public class RoutingV2ServiceImpl implements IRoutingV2Service {
             List<String> alerts = (List<String>) p.get("costAlerts");
             for (String a : alerts) dingding(a);
             final int id = row.getId();
+            final String stamp = ts;
             poller.execute(new Runnable() {
                 public void run() {
                     try {
-                        confirm(id, file, before, snapshot);
+                        confirm(id, file, before, snapshot, undo, stamp);
                     } catch (Exception e) {
                         log.error("routing v2: publish {} of {} not confirmed", id, file, e);
                     } finally {
@@ -926,7 +945,7 @@ public class RoutingV2ServiceImpl implements IRoutingV2Service {
     }
 
     /** 号码文件第一次发布时：从客户文件去掉 A2PNumberRouting（不去也对：有号码文件时它不生效，只是 WARN） */
-    private String stripNumbersFromMain(AdminInfo admin, String customer, String ts) {
+    private String stripNumbersFromMain(AdminInfo admin, String customer, String ts, Map<String, String> undo) {
         try {
             String rel = customer + "_routingInfo.cfg", raw = files.read(rel);
             if (raw == null) return "客户文件不存在，没有改";
@@ -935,6 +954,7 @@ public class RoutingV2ServiceImpl implements IRoutingV2Service {
                 if (!line.trim().toLowerCase(Locale.ROOT).startsWith("a2pnumberrouting")) b.append(line).append('\n');
             }
             String text = b.toString().replaceAll("\n+$", "\n");
+            undo.put(rel, raw);
             files.write(rel, text, ts);
             if (lastPublish(customer) != null) {
                 // 客户文件由这里管：记一次发布，下次不会当成手工修改
@@ -973,7 +993,8 @@ public class RoutingV2ServiceImpl implements IRoutingV2Service {
     }
 
     /** 等各 Core 加载（6.3）：都加载了这个文件 → ok，规则标为已发布；有 Core 报这个文件失败 → failed；超时 → timeout */
-    void confirm(int id, String file, Map<String, Map<String, String>> before, Map<Integer, Date> snapshot) throws Exception {
+    void confirm(int id, String file, Map<String, Map<String, String>> before, Map<Integer, Date> snapshot, Map<String, String> undo,
+            String ts) throws Exception {
         String kind = kind(file);
         List<String> cores = new ArrayList<String>(before.keySet());
         Collections.sort(cores);
@@ -1025,6 +1046,11 @@ public class RoutingV2ServiceImpl implements IRoutingV2Service {
         StringBuilder d = new StringBuilder(row.getDetail() == null ? "" : row.getDetail());
         if (cores.isEmpty()) d.append(d.length() > 0 ? "\n" : "").append("没有找到 Core 的加载记录（").append(MODULES).append("），没有确认");
         for (Map.Entry<String, String> e : state.entrySet()) d.append(d.length() > 0 ? "\n" : "").append(e.getKey()).append("：").append(e.getValue());
+        if ("failed".equals(result) && undo != null && !undo.isEmpty()) {
+            d.append(d.length() > 0 ? "\n" : "").append(restore(file, undo, ts));
+        } else if ("timeout".equals(result)) {
+            d.append(d.length() > 0 ? "\n" : "").append("文件已写到网关，没有恢复：还没加载的 Core 在下次 reload 或重启时加载它");
+        }
         row.setResult(result);
         row.setDetail(d.toString());
         publishMapper.updateById(row);
@@ -1448,5 +1474,75 @@ public class RoutingV2ServiceImpl implements IRoutingV2Service {
             out.add(m);
         }
         return out;
+    }
+
+    /**
+     * A publish the Cores did not load: each file back to what it was before (one that was not there is renamed
+     * .bak.failed.{time}), then RELOAD_ROUTING, so the files and the Cores' memory agree. The new file left there would be
+     * loaded at the next reload or restart of a Core, and a file that fails at start leaves the customer without routing
+     * (A2PCustomerManager keeps the previous routing of a failed file only while running). docs/Portal新版路由页面优化.md 1
+     */
+    String restore(String file, Map<String, String> undo, String ts) {
+        List<String> done = new ArrayList<String>();
+        try {
+            for (Map.Entry<String, String> e : undo.entrySet()) {
+                if (e.getValue() != null) {
+                    files.write(e.getKey(), e.getValue(), null);
+                    done.add(e.getKey() + " 恢复为发布前的内容");
+                } else if (files.moveAside(e.getKey(), "failed." + ts)) {
+                    done.add(e.getKey() + " 发布前没有，改名为 " + e.getKey() + ".bak.failed." + ts);
+                }
+            }
+            reload();
+            done.add("已重新发送 RELOAD_ROUTING");
+            return "发布失败，已恢复：" + String.join("；", done);
+        } catch (Exception ex) {
+            log.error("routing v2: files of {} not put back", file, ex);
+            String msg = "路由发布失败，网关上的文件没能恢复（" + file + "：" + ex.getMessage() + "）。各 Core 仍用原来的规则，"
+                    + "但重启时会加载这个失败的文件，这个客户会没有路由：请尽快改正后重新发布，或手工恢复文件";
+            dingding(msg);
+            done.add(msg);
+            return String.join("；", done);
+        }
+    }
+
+    /**
+     * Publishes still "running" when Portal starts were cut by a restart: their confirm thread is gone. Marked interrupted
+     * (the page polling them stops). docs/Portal新版路由页面优化.md 2
+     */
+    @PostConstruct
+    public void markInterrupted() {
+        try {
+            List<RoutingPublish> l = publishMapper.selectList(new EntityWrapper<RoutingPublish>().eq("result", "running"));
+            for (RoutingPublish r : l) {
+                String d = r.getDetail() == null ? "" : r.getDetail();
+                r.setResult("interrupted");
+                r.setDetail((d.isEmpty() ? "" : d + "\n") + "Portal 在等各 Core 加载时重启，没有确认结果，文件没有恢复："
+                        + "看规则页面上各 Core 的加载状态，有问题改正后重新发布");
+                publishMapper.updateById(r);
+            }
+            if (!l.isEmpty()) log.warn("routing v2: {} publish(es) cut by a restart marked interrupted", l.size());
+        } catch (Exception e) {
+            log.warn("routing v2: publishes left running not checked", e);
+        }
+    }
+
+    /** the updatedAt the page read (null: none sent, not checked); Portal writes dates to the second */
+    public static Long expected(JSONObject o) {
+        if (o == null || !o.containsKey("updatedAt")) return null;
+        Date d = o.getDate("updatedAt");
+        return d == null ? 0L : d.getTime();
+    }
+
+    /** to the second (DATETIME, and the date format of the answers); 0 = the page read none */
+    static boolean sameTime(Date stored, Long read) {
+        long a = stored == null ? 0L : stored.getTime() / 1000, b = read == null || read == 0L ? 0L : read / 1000;
+        return a == b;
+    }
+
+    static String changedMeanwhile(RoutingRule r) {
+        return "这条规则在你打开之后被 " + (r.getUpdatedBy() == null ? "别人" : r.getUpdatedBy()) + " 改过（"
+                + (r.getUpdatedAt() == null ? "" : new SimpleDateFormat("yyyy-MM-dd HH:mm:ss").format(r.getUpdatedAt()))
+                + "）：这次操作没有执行，刷新后再改";
     }
 }

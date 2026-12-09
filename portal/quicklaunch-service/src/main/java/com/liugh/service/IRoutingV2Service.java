@@ -21,9 +21,10 @@ public interface IRoutingV2Service {
     /** 新增或修改：返回 errors（不为空时没有保存）、warnings、id */
     Map<String, Object> save(AdminInfo admin, JSONObject rule) throws Exception;
 
-    String delete(AdminInfo admin, int id);
+    /** updatedAt: what the page read (null: not checked), docs/Portal新版路由页面优化.md 3 */
+    String delete(AdminInfo admin, int id, Long updatedAt);
 
-    String revert(AdminInfo admin, int id);
+    String revert(AdminInfo admin, int id, Long updatedAt);
 
     /** 生成的文件、和网关在用内容的差异、成本告警、手工修改检查、不能发布的问题 */
     Map<String, Object> preview(AdminInfo admin, String file) throws Exception;
