@@ -1,6 +1,6 @@
 # Portal 安全与性能改造说明
 
-> 日期：2026-12-10。对应第二轮代码检查的清单（S 是安全，P 是性能，R 是可靠性），按 S1 → S2 → S6 → S5 → P2 → P1 → S7 → S3/S4 的顺序做。另外补了检查中发现的 S10、S11（S11 在 2026-12-10 第二次提交）。
+> 日期：2026-12-10。对应第二轮代码检查的清单（S 是安全，P 是性能，R 是可靠性），按 S1 → S2 → S6 → S5 → P2 → P1 → S7 → S3/S4 的顺序做。另外补了检查中发现的 S10、S11（S11 在 2026-12-10 第二次提交），之后做了 S8（第三次提交）。
 > 代码里的注释会引用本文的编号，例如 `docs/Portal安全与性能改造说明.md S1`。
 
 ## 0. 总览
@@ -18,6 +18,7 @@
 | S4 | 管理员列表、登录结果、用户列表的返回里有密码 | 已改：任何 JSON 返回都不再带密码 |
 | S10 | 新发现：已注册账号可以重新申请注册验证码，验证码会覆盖原密码 | 已改：已注册的账号不再发验证码 |
 | S11 | 新发现：52 个接口标了 `@Pass`（免登录），其中有删除管理员、审批、改资料、上传版本这类管理操作；鉴权链还有两个漏洞：免登录接口上的 token 不校验，要登录的接口带一个错误的 token 也会执行 | 已改：33 个接口改为要登录，5 个外部回调加来源限制，鉴权链修好。见第 10 节 |
+| S8 | 跨域：`JWTFilter` 对任何网站都写回允许跨域；几个下载接口手写 `Allow-Origin: *` | 已改：只允许配置项 `cors.allowed-origins` 里的网站，正式环境默认不允许跨域。见第 11 节 |
 
 **编译检查**：改动和新增的 33 个 Java 文件，在测试机 A 上用 JDK 17 `--release 8`、fastjson 1.2.83、Shiro 1.13.0 的依赖编译，133 个错误全部是原来就有的：131 个是 Lombok 生成的 `log`、getter、setter（项目的 Lombok 1.16.12 在 JDK 17 上不能运行），2 个是 `FileUtil` 用的 `sun.misc.BASE64`。新加和改动的代码没有错误。正式打包要在 JDK 8 上整体构建（见第 11 节）。S11 另外编译了改动的 8 个 Java 文件，36 个错误也全部是这两类。
 
@@ -316,10 +317,63 @@
 - 如果有页面以外的脚本或工具在调用那 33 个接口，会收到“未登录”。Portal 的日志里能看到请求地址，确认后可以让它带 token，或者把那个接口加回 `@Pass`（再按 10.2 的方式加来源限制）。
 - 外部回调先不配 `callback.allowed-sources`，行为和原来一样。确认了调用方的地址后再配上：推 DR 的网关或 CM、COD、模拟器。配好以后看日志里有没有 `callback ... refused`。
 
-## 11. 部署
+## 11. S8：跨域
+
+### 11.1 问题
+
+浏览器默认不允许 A 网站的页面读取 B 网站接口的返回，除非 B 在响应头里声明允许（CORS）。Portal 原来对所有网站都放开：
+
+| 位置 | 原来的写法 | 实际效果 |
+| --- | --- | --- |
+| `JWTFilter.preHandle`（所有请求） | 请求的 `Origin` 原样写回 `Access-Control-Allow-Origin`，请求的 `Access-Control-Request-Headers` 原样写回允许的请求头 | 任何网站的页面都能调 Portal 的接口并读到返回 |
+| `CorsConfig` | 构建了“允许所有来源、允许带凭证”的配置 | 不起作用：配置没有注册到 `CorsFilter` 上，是无效代码 |
+| `AdminController` 的 4 个下载方法（`downloadZip`、`downloadFailedCDRZip`、`downloadCustomerZip`、`downloadDetailCDRZip`），`IOtools.downloadFile` | 手写 `Allow-Origin: *`，同时 `Allow-Credentials: true` | 页面用 `Authorization` 头带 token、不带 cookie 时，浏览器接受 `*`，所以这几个接口同样对所有网站开放 |
+
+**风险**：Portal 的 token 放在页面自己的 localStorage 里，由页面写进请求头，浏览器不会自动带上。所以别的网站拿不到用户的 token，只能调免登录接口，这些接口本来谁都能直接调。剩下的风险是：
+
+- Portal 只在内网能访问时，员工在内网打开的恶意网页可以借浏览器访问 Portal 的免登录接口，并读到返回。
+- 以后如果改成 cookie 登录，这个设置会立刻变成严重漏洞。
+
+### 11.2 改动
+
+- 新增 `shiro/CorsSupport`：跨域头统一在这里写。只有请求的 `Origin` 在允许列表里时，才写 `Access-Control-Allow-Origin`（写回这个 Origin）、`Vary: Origin`、允许的方法，以及请求要求的请求头；不在列表里时什么都不写，浏览器就会拦下返回。和原来一样，不发 `Allow-Credentials`。
+  - 比较时不区分大小写，忽略末尾的 `/`。
+- `CorsConfig` 改写：读配置项 `cors.allowed-origins` 交给 `CorsSupport`，启动时在日志里写明当前允许哪些网站。原来那个不起作用的 `CorsFilter` 删掉。
+- `JWTFilter.preHandle`：原来的三行写回改为 `CorsSupport.apply(...)`。预检请求（OPTIONS）照旧直接返回 200，只是不在列表里的网站拿不到跨域头。
+- `AdminController` 4 处、`IOtools` 1 处手写的跨域头删掉。`IOtools.downloadFile` 先调了 `response.reset()`，会清掉 `JWTFilter` 写好的头，所以 reset 之后再调一次 `CorsSupport.apply`。这个方法目前没有调用方，这样以后有人用它时行为也一致。
+
+| 配置项 | 默认 | 作用 |
+| --- | --- | --- |
+| `cors.allowed-origins` | 空：不允许任何网站跨域，只有 Portal 自己地址上的页面能调用 | 允许跨域调用的网站，`协议://域名[:端口]`，逗号分隔；`*` 表示所有网站（等于原来的行为，可以用来回退） |
+
+- 正式环境（`application-prod.properties`）留空：页面和接口在同一个地址（`xadmin.js` 的 `globalHost = ''`），不需要跨域。
+- 开发环境（`application-dev.properties`）配成 `*`：本地页面可能在别的端口上（例如页面里残留的 `localhost:8081`），保持原来的行为。
+
+### 11.3 验证（A 上）
+
+用改前和改后的 `JWTFilter` 跑同一组请求（地址 `/api/v1/admin/admin/login`，带 `Access-Control-Request-Headers: authorization,content-type`），看返回的 `Access-Control-Allow-Origin`：
+
+| 请求 | 改前 | 改后，配置为空 | 改后，`http://localhost:8081, https://Portal.example.com/` | 改后，`*` |
+| --- | --- | --- | --- | --- |
+| 同一地址（没有 Origin） | 写一个空值 | 不写 | 不写 | 不写 |
+| 别的网站 `https://evil.example.net` | 写回 | 不写 | 不写 | 写回 |
+| 别的网站，预检请求 | 200，写回 | 200，不写 | 200，不写 | 200，写回 |
+| `http://localhost:8081` | 写回 | 不写 | 写回 | 写回 |
+| `https://portal.example.com`，预检请求 | 200，写回 | 200，不写 | 200，写回（大小写、末尾 `/` 不影响） | 200，写回 |
+
+允许的网站同时拿到 `Access-Control-Allow-Headers: authorization,content-type`。改前“同一地址”写的是空值，测试用的模拟响应不接受空值，所以这一格是按代码推断的，Tomcat 会照样写出。
+
+**编译**：改动的 5 个 Java 文件编译出 29 个错误，全部是原来就有的 Lombok、`sun.misc` 两类。
+
+### 11.4 上线以后要留意
+
+- 如果有别的地址上的页面在调 Portal（另一个域名的管理页、嵌在别的系统里的页面），浏览器会拦下返回，页面控制台里能看到 CORS 错误。把它的地址加进 `cors.allowed-origins`，重启 Portal 即可。
+- 临时回退：配成 `*`，行为和原来一样。
+
+## 12. 部署
 
 1. **构建**：在 JDK 8 上整体构建（`mvn package`）。会下载 fastjson 1.2.83、Shiro 1.13.0 的依赖。本地没有 JDK，A 上的 JDK 17 跑不了 Lombok 1.16.12，这次只做了单文件编译检查，没有打出完整的包。
-2. **配置**：服务器上的 `application-prod.properties` 加 `jwt.secret`（32 个字符以上的随机串，本地的真实配置文件里有一个现成的）；加 `callback.allowed-sources=`、`callback.source-header=`，先留空（S11，第 10.4 节）。
+2. **配置**：服务器上的 `application-prod.properties` 加 `jwt.secret`（32 个字符以上的随机串，本地的真实配置文件里有一个现成的）；加 `callback.allowed-sources=`、`callback.source-header=`，先留空（S11，第 10.4 节）；加 `cors.allowed-origins=`，留空（S8，第 11 节）。
 3. **数据库**：
    - 执行 `db/2026-12-10-password-columns.sql`，按它生成的 ALTER 加宽两个密码列。要在新 Portal 启动前做；如果启动后才做，再重启一次 Portal。
    - `cdr` 的 `idx_cdr_inmsgid` 索引：已经包含在 `db/2026-12-09-cdr-tables-migrate.sql` 第 1 步里。如果 `cdr` 的迁移已经做过，单独执行 `ALTER TABLE cdr ADD INDEX idx_cdr_inmsgid (InMsgID(64), CDRType);`。
@@ -328,13 +382,13 @@
    - 用一个管理员登录，再查 `admin_info`，这个账号的密码应以 `pbkdf2$` 开头。
    - 打开超级管理员的管理员列表，密码列显示 `******`。
    - 不登录访问 `/api/v1/admin/admin/info`，应返回“未登录”；登录后各页面照常可用（S11）。
+   - 日志里有 `cors.allowed-origins empty`；页面照常可用，浏览器控制台没有 CORS 错误（S8）。
 5. **通知用户**：上线后所有人要重新登录一次（S1）。
 
-## 12. 还没做的
+## 13. 还没做的
 
 | # | 问题 | 建议 |
 | --- | --- | --- |
-| S8 | 跨域允许任意来源，并且允许带凭证（`CorsConfig`，`AdminController`、`IOtools` 里手写的 `Access-Control-Allow-Origin: *`） | 只允许 Portal 自己的地址。现在页面和接口在同一个地址（`globalHost = ''`），改起来简单 |
 | S9 | Spring Boot 1.5.1、MySQL 驱动 5.1.38、Guava 17/18 等依赖太旧 | 工作量和风险都大，单独规划 |
 | P3 | 文件短信状态刷新：按页号翻页，每页都重新 `count`；每处理一页就把整个文件重新统计一遍；2 小时、3 小时、1 天三个方法几乎一样 | 合成一个方法，按 id 翻页，整个文件处理完再统计一次 |
 | R1 | 空的 `catch`：3 处什么都不写，7 处只有注释，CDR 状态刷新出错完全没有记录（例如上面三个刷新方法） | 至少记一条 WARN |
@@ -342,5 +396,6 @@
 | R3 | 17 处 SQL 用字符串拼接（`where("batch=" + …)` 等） | 目前拼进去的都是数据库里的值，改成参数 |
 | — | `ShiroConfig` 的过滤规则用 `HashMap`，顺序不确定；swagger 的 `anon` 可能不生效 | 先确认正式环境是否需要 swagger（第 7 节） |
 | — | 外部回调的调用方和地址 | 确认后配 `callback.allowed-sources`（第 10.4 节） |
+| — | 页面里残留写死的地址：`self-info.js` 的 `http://localhost:8081`、`user.js` 的 `http://47.244.51.143:8080` | 改成 `globalHost` 或相对地址。这两处（保存个人资料、重置用户密码）在正式环境下发往别的地址，不是当前的 Portal |
 | — | `FileUtil` 用 `sun.misc.BASE64Encoder/Decoder`，JDK 9 以上编译不过 | 换成 `java.util.Base64`，结果一样 |
 | — | 原来的检查清单建议用 BCrypt，实际用的是 PBKDF2 | JDK 自带，不增加依赖，安全性相当 |

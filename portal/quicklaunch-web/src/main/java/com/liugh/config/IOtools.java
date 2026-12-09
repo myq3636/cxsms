@@ -1,5 +1,6 @@
 package com.liugh.config;
 
+import com.liugh.shiro.CorsSupport;
 import java.io.BufferedInputStream;
 import java.io.BufferedOutputStream;
 import java.io.File;
@@ -111,14 +112,9 @@ public class IOtools {
             fis.close();
             // 清空response
             response.reset();
-            response.setHeader("Access-Control-Allow-Origin", "*");  
-        	response.setHeader("Access-Control-Allow-Methods", "POST, GET, OPTIONS, DELETE");
-    		//用来指定本次预检请求的有效期，单位为秒，在此期间不用发出另一条预检请求
-    		response.setHeader("Access-Control-Max-Age", "3600");
-    		//请求包含的字段内容，如有多个可用哪个逗号分隔如下
-    		response.setHeader("Access-Control-Allow-Headers", "content-type,x-requested-with,Authorization, x-ui-request,lang");
-    		//访问控制允许凭据，true为允许
-    		response.setHeader("Access-Control-Allow-Credentials", "true");
+            // reset() cleared the CORS headers of JWTFilter: the same again (S8; a "*" with credentials before)
+            CorsSupport.apply(((org.springframework.web.context.request.ServletRequestAttributes)
+                    org.springframework.web.context.request.RequestContextHolder.currentRequestAttributes()).getRequest(), response);
             OutputStream toClient = new BufferedOutputStream(response.getOutputStream());
             response.setContentType("application/octet-stream");
             response.setHeader("Content-Disposition", "attachment;filename=" + new String(file.getName().getBytes("UTF-8"),"ISO-8859-1"));

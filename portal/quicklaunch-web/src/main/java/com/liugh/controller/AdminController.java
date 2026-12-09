@@ -455,14 +455,6 @@ public class AdminController {
 	    	String currentDay = QuotaManagerUtil.getCurrentDayString("GMT+8", "yyyyMMdd");
 	    	String password= filePwdPrefix+currentDay;
 	        IOtools.compressMultiFiles(fileList, outFile, password);	        	        
-	        response.setHeader("Access-Control-Allow-Origin", "*");  
-        	response.setHeader("Access-Control-Allow-Methods", "POST, GET, OPTIONS, DELETE");
-    		//用来指定本次预检请求的有效期，单位为秒，在此期间不用发出另一条预检请求
-    		response.setHeader("Access-Control-Max-Age", "60");
-    		//请求包含的字段内容，如有多个可用哪个逗号分隔如下
-    		response.setHeader("Access-Control-Allow-Headers", "content-type,x-requested-with,Authorization, x-ui-request,lang");
-    		//访问控制允许凭据，true为允许
-    		response.setHeader("Access-Control-Allow-Credentials", "true");
 	        return projectURL+outputDir+ssid+"/output/"+zipName;
 		} catch (Exception e) {
 			log.error("download file error", e);
@@ -502,14 +494,6 @@ public class AdminController {
 		    	String currentDay = QuotaManagerUtil.getCurrentDayString("GMT+8", "yyyyMMdd");
 		    	String password= filePwdPrefix+currentDay;
 		        IOtools.compressMultiFiles(fileList, outFile, password);	        	        
-		        response.setHeader("Access-Control-Allow-Origin", "*");  
-	        	response.setHeader("Access-Control-Allow-Methods", "POST, GET, OPTIONS, DELETE");
-	    		//用来指定本次预检请求的有效期，单位为秒，在此期间不用发出另一条预检请求
-	    		response.setHeader("Access-Control-Max-Age", "60");
-	    		//请求包含的字段内容，如有多个可用哪个逗号分隔如下
-	    		response.setHeader("Access-Control-Allow-Headers", "content-type,x-requested-with,Authorization, x-ui-request,lang");
-	    		//访问控制允许凭据，true为允许
-	    		response.setHeader("Access-Control-Allow-Credentials", "true");
 		        return projectURL+"download/"+zipName;
 			}
 			
@@ -561,14 +545,6 @@ public class AdminController {
 	    	String currentDay = QuotaManagerUtil.getCurrentDayString("GMT+8", "yyyyMMdd");
 	    	String password= filePwdPrefix+currentDay;
 	        IOtools.compressMultiFiles(fileList, outFile, password);	        	        
-	        response.setHeader("Access-Control-Allow-Origin", "*");  
-        	response.setHeader("Access-Control-Allow-Methods", "POST, GET, OPTIONS, DELETE");
-    		//用来指定本次预检请求的有效期，单位为秒，在此期间不用发出另一条预检请求
-    		response.setHeader("Access-Control-Max-Age", "60");
-    		//请求包含的字段内容，如有多个可用哪个逗号分隔如下
-    		response.setHeader("Access-Control-Allow-Headers", "content-type,x-requested-with,Authorization, x-ui-request,lang");
-    		//访问控制允许凭据，true为允许
-    		response.setHeader("Access-Control-Allow-Credentials", "true");
 	        return projectURL+outputDir+ssid+"/output/"+zipName;
 		} catch (Exception e) {
 			log.error("download file error", e);
@@ -2004,14 +1980,6 @@ public class AdminController {
                String password=currentDay; 
                IOtools.compressMultiFiles(fileList, outFile,password);
                                              
-                response.setHeader("Access-Control-Allow-Origin", "*");  
-                response.setHeader("Access-Control-Allow-Methods", "POST, GET, OPTIONS, DELETE");
-                //用来指定本次预检请求的有效期，单位为秒，在此期间不用发出另一条预检请求
-                response.setHeader("Access-Control-Max-Age", "60");
-                //请求包含的字段内容，如有多个可用哪个逗号分隔如下
-                response.setHeader("Access-Control-Allow-Headers", "content-type,x-requested-with,Authorization, x-ui-request,lang");
-                //访问控制允许凭据，true为允许
-                response.setHeader("Access-Control-Allow-Credentials", "true");
                 String user = admin.getUsername();
                 StringBuilder newText = new StringBuilder("");
                 String vendor = (String)CustomerSSIDDictCacheManager.getInstance().get(""+rssid);

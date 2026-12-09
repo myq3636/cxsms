@@ -102,3 +102,6 @@ jwt.secret=<填写，32 个字符以上的随机串>
 callback.allowed-sources=
 # behind a proxy: the header with the caller's address set by the proxy (X-Real-IP); empty: the connection's address
 callback.source-header=
+# the sites whose pages may call Portal (CORS): scheme://host[:port], comma separated; "*" every site;
+# empty: no site (the pages are on Portal's own address) (docs/Portal安全与性能改造说明.md S8)
+cors.allowed-origins=
