@@ -123,6 +123,11 @@
                         },
                         success: function(res) {
                             if (res.code === 200) {
+                                // 二次验证关闭时（测试环境，admin.login.mfa.enabled=false）直接返回 token
+                                if (res.data && res.data.token) {
+                                    completeLogin(res.data);
+                                    return;
+                                }
                                 loginChallengeId = res.data && res.data.challengeId;
                                 if (!loginChallengeId || !res.data.email) {
                                     showMessage('登录验证响应无效，请重新登录');

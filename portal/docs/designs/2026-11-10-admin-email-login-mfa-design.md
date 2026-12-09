@@ -63,3 +63,15 @@ created_at: 2026-11-10
 - 需确认 `app/index.html` 是否为生产部署实际入口，以及是否存在独立管理客户端依赖旧登录响应。当前目录中没有 `app/login.html`。
 - 部署前需应用 `db/2026-11-10-admin-email-login-mfa.sql`，并在所有 Portal 实例上设置相同的 `admin.login.mfa.pepper` 或 `ADMIN_LOGIN_MFA_PEPPER` 值；缺少该配置时登录验证码不会发出，配置变更会使未完成的登录挑战失效。
 - 现有账号密码校验与用户状态判断仍按原策略保留；这次设计不评估或改变其密码存储方式和账号审批规则。
+
+## 开关（2026-12-10）
+
+测试环境可以关掉二次验证：配置 `admin.login.mfa.enabled=false`（默认 `true`）。
+
+- 关掉时，`/admin/admin/login` 校验密码后直接返回和 `/admin/admin/login/verify` 一样的内容（`token`、`adminInfo`，不含密码），不发邮件、不建挑战；登录页（`app/index.html`）看到返回里有 `token` 就直接进入。
+- 待审批的账号（role、status 都是 0）照旧返回“等待审批”。明文密码在登录成功时转成哈希，和打开时一样。
+- 启动时记一条 WARN：`admin.login.mfa.enabled=false: admins log in with the password only`。
+- **正式环境保持 `true`**。
+- 建表语句：`portal/db/2026-12-10-mfa-postpay-tables.sql`（`admin_login_challenge`、`admin_login_mfa_send_limit`）。
+- 验证码发到 `admin_info.nickname`（`AdminInfoServiceImpl.checkAccountAndPasswd`），本文前面写的是“账号用户名目前用作邮箱”，两者不一致，待确认（《Portal支持MySQL8说明》2.5 第 6 项）。
+

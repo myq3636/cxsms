@@ -218,6 +218,8 @@ upload.whitelist.source.dir=/usr/local/king/sms/upload
 wx.user.headImagesPath=/usr/local/quicklaunch/head/
 # 管理员登录的邮件验证码（AdminLoginMfaService）：32 个字符以上的随机串；邮件走下面的 spring.mail.*
 admin.login.mfa.pepper=<填写，32 个字符以上的随机串>
+# 管理员登录的邮件验证码开关：false 只用密码登录，不发验证码（只用于测试环境；正式环境保持 true）
+admin.login.mfa.enabled=true
 
 # ---- the routing page with several gateways (docs/Portal路由页面多网关设计.md) ----
 # Not set: one gateway, routing.v2.redis / upload.routing.* / reload.routing.hosts as before. Set: the gateways are the

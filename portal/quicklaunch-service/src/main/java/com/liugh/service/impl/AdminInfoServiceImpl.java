@@ -54,6 +54,8 @@ import java.util.Random;
 import java.util.Set;
 
 import org.springframework.beans.factory.annotation.Autowired;
+import javax.annotation.PostConstruct;
+
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
 import org.springframework.web.multipart.MultipartFile;
@@ -100,6 +102,17 @@ public class AdminInfoServiceImpl extends ServiceImpl<AdminInfoMapper, AdminInfo
 
 	@Autowired
 	private AdminLoginMfaService adminLoginMfaService;
+
+	/** false: admins log in with the password only, no mail code (test environments only), docs/designs/2026-11-10-admin-email-login-mfa-design.md “开关” */
+	@Value("${admin.login.mfa.enabled:true}")
+	private boolean mfaEnabled;
+
+	@PostConstruct
+	public void warnIfMfaOff() {
+		if (!mfaEnabled) {
+			log.warn("admin.login.mfa.enabled=false: admins log in with the password only, no mail code. Test environments only");
+		}
+	}
 	
 	@Autowired
     IMessageService messageService;
@@ -235,6 +248,13 @@ public class AdminInfoServiceImpl extends ServiceImpl<AdminInfoMapper, AdminInfo
 			}
 		}
 		
+		if (!mfaEnabled) {
+			// the second step turned off (test environments): what login/verify answers, at once
+			result.put("token", JWTUtil.sign(info.getId() + "", info.getUsername()));
+			info.setPassword(null);
+			result.put("adminInfo", info);
+			return result;
+		}
 		return adminLoginMfaService.startChallenge(info.getId(), info.getNickname());
 	}
 
