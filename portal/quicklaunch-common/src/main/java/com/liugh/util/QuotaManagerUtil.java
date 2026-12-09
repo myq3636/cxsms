@@ -14,7 +14,6 @@ import java.util.TimeZone;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
-import com.sun.org.apache.bcel.internal.generic.NEW;
 
 public class QuotaManagerUtil {
     private static final Logger LOGGER = LoggerFactory.getLogger(QuotaManagerUtil.class);

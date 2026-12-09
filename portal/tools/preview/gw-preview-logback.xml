@@ -1,0 +1,9 @@
+<configuration>
+  <appender name="F" class="ch.qos.logback.core.rolling.RollingFileAppender">
+    <file>/usr/local/gw-preview/log/preview.log</file>
+    <rollingPolicy class="ch.qos.logback.core.rolling.FixedWindowRollingPolicy"><fileNamePattern>/usr/local/gw-preview/log/preview.%i.log</fileNamePattern><maxIndex>3</maxIndex></rollingPolicy>
+    <triggeringPolicy class="ch.qos.logback.core.rolling.SizeBasedTriggeringPolicy"><maxFileSize>20MB</maxFileSize></triggeringPolicy>
+    <encoder><pattern>%d{yyyy-MM-dd HH:mm:ss} %-5level %logger{36} %msg%n</pattern></encoder>
+  </appender>
+  <root level="INFO"><appender-ref ref="F"/></root>
+</configuration>

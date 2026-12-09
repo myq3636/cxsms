@@ -120,7 +120,7 @@ layui.use(['upload','layer', 'laydate', 'formSelects', 'form'], function() {
 
     var $eleBtn1 = $("#downloadtemplate");		
 	$eleBtn1.click(function(){  
-            window.open("http://47.56.44.131:11730/download/sample.csv");  
+            window.open("../download/sample.csv");  
         });
 });
 

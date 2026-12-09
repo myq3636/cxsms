@@ -165,7 +165,7 @@ layui.use(['upload','laydate', 'formSelects', 'laypage', 'form', 'table', 'soulT
 
      var $eleBtn1 = $("#downloadtemplate");
         $eleBtn1.click(function(){
-            window.open("https://gwhk.jxintelink.com:11731/download/sample.csv");
+            window.open("../download/sample.csv");
         });
 
     function userAppendTrs(records) {

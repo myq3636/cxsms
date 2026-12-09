@@ -82,7 +82,7 @@ layui.use(['laydate', 'formSelects', 'laypage', 'form', 'table', 'soulTable', 'u
 	
     var $eleBtn1 = $("#downloadtemplate");		
 	$eleBtn1.click(function(){  
-            window.open("http://47.56.44.131:11730//download/quotation.csv");  
+            window.open("../download/quotation.csv");  
     });
 	
 	function getCountry() {

@@ -1,4 +1,5 @@
-var globalHost = 'https://www.stonewr.com:12730/';
+// 后台接口和页面在同一个地址（原来写死 https://www.stonewr.com:12730/），请求发到当前页面的地址
+var globalHost = '';
 
 $(function() {
     //加载弹出层

@@ -1,5 +1,5 @@
-//var globalHost = 'http://47.56.44.131:11730/';
-var globalHost = 'https://gwhk.jxintelink.com:11731/';
+// 后台接口和页面在同一个地址（正式环境 https://gwhk.jxintelink.com:11731/），请求发到当前页面的地址，换环境不用改这里
+var globalHost = '';
 
 $(function() {
     //加载弹出层

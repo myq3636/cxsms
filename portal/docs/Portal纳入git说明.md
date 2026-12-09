@@ -44,4 +44,16 @@
 - 新增配置项时，带密钥的只写进真实文件，`.example` 里同时加一行 `<填写>`。
 - 提交前留意不要把真实配置文件强制加进来（`git add -f`）。
 - 仓库里的 Portal 代码包含这几天还没上线的改动：网关监控页面优化、止损改造、表结构与 SQL 改造。上线时以仓库里的版本为准。
-- `app/` 下的备份文件（`desktop.js.2020…`、`*.html.new` 等）这次照原样提交了，按优化清单第 19 项再移出去。
+- `app/` 下的备份文件见第 6 节，已经移出 `app/`。
+
+## 6. 纳入 git 之后的清理（优化清单第 17～20 项，2026-12-09）
+
+| # | 内容 | 结果 |
+| --- | --- | --- |
+| 17 | 网关监控预览服务的源码丢了 | 按 A 上的类文件重写为 `tools/preview/GwPreviewServer.java`，并在 A 上起第二个实例逐项比对，响应完全相同；路由预览的源码 `RoutingPreviewServer.java` 也复制进来了。见《预览服务说明》 |
+| 18 | `routing2/RoutingTextTest` 编译不过 | **不是问题**：它用到的 `RoutingRule`、`service/routing2` 本地都有，是 A 上的编译目录太旧（路由 v2 之前上传的）。补上这几个文件后，在 A 上编译通过，8 项测试全部通过 |
+| 19 | `app/` 下的备份文件会随页面一起部署 | 82 个文件用 `git mv` 原样移到 `archive/app/`（保留相对路径）：`desktop.js.20200326` 这类按日期的、`*.new`、`*.bak`、`*.notcredit`、`html/backup/`、`scripts/backup/`。移之前确认没有页面引用它们（两处同名的 `desktop.js`、`monitors-chart.js` 引用的是正在用的文件） |
+| 20 | 后台地址写死 | 正式环境的页面和接口在同一个地址，`xadmin.js`（81 个页面用）和 `xadmins.js`（`home.html` 用）都改为 `globalHost = ''`，请求发到当前页面的地址。9 个脚本里下载模板的链接原来写死了地址，其中 4 个还是旧的 `47.56.44.131:11730`，都改为相对地址 `../download/…`；这 9 个脚本只被 `app/html/` 下的页面引用，文件都在 `app/download/` |
+| — | 3 个没用到的 JDK 内部类 import（`MonitorReport`、`MonitorCRReport`、`QuotaManagerUtil`），JDK 9 以上编译不过 | 删掉 |
+
+A 上预览服务的 `app/` 目录（19527、19528）里仍有这些备份文件，它们由预览服务对外提供。正式 Portal 部署以后，预览服务停掉即可。
