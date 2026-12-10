@@ -140,4 +140,5 @@
 - 代码：第 3 节。
 - 单元测试 `RecipientPrefixRuleCheck`（`suites.txt`，`unit`）：20 项全部通过，包括老配置和原来的代码 2000 组比对 0 处不同。
 - 在测试机 A 上（JDK 17，回归自带的 Redis 16379，不碰 A 上运行的网关）：`RecipientPrefixRuleCheck` 20、`CoreDrBizIT` 41、`FakeDrIT` 39（新增 12 项）全部通过。
-- 全量回归：进行中（结果出来后补上）。
+- 全量回归（A，104 个套件）：通过 2832、失败 1、已知 25、FIXED 1。失败的是 `GwMetricsAgent`：回归代码只拷了 `src`、`jar`、`regression`，没有拷 `tools/gw-metrics-agent` 的 Maven 工程，没有测试报告，和这次改动无关。FIXED 是 `ServerFuncIT` 的 P-02（bind 之前的 enquire_link，`known-defects.txt` 里记为时序竞争、有时会通过），也和这次改动无关。
+- 2026-12-10 晚 A、B 两台的网关换成 `beaf9f3`（《两台机器全新部署手册》第 16 节）。
