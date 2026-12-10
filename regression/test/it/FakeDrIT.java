@@ -38,6 +38,7 @@ public class FakeDrIT extends CoreDrBizIT {
 		cm.append(cust("V951", 951, ""));
 		cm.append(cust("V952", 952, "SMSOptionSendDRByOutSubmit: true\n"));
 		cm.append(cust("V953", 953, "SMSOptionSubmitRetryCode: 2500\nSMSOptionMTRetryPolicy: 1S\n"));
+		cm.append(cust("V954", 954, "SMSOptionSendDRByOutSubmit: true\nSMSOptionRecPrefixForFakeDR: !852\n"));
 		cm.append(cust("C951", 951 + 50, "SMSOptionSendDRByInSubmitInCU: true\n"));
 		cm.append(cust("C952", 952 + 50, "SMSOptionSendDRByInSubmitInCU: true\nSMSOptionFakeDRSuccessRatio: 0\n"));
 		cm.append(cust("C953", 953 + 50, "SMSOptionDRSuccessRatio: 100\nSMSOptionDRSuccessRatioPrefix: 8613\n"));
@@ -47,10 +48,17 @@ public class FakeDrIT extends CoreDrBizIT {
 		cm.append(cust("C958", 958 + 50, ""));
 		cm.append(cust("C959", 959 + 50, "SMSOptionSendFakeDRByInSubmitRecPrefixInCU: 8613\n"));
 		cm.append(cust("C960", 960 + 50, "SMSOptionSendFakeDR: true\n"));
+		cm.append(cust("C961", 961 + 50, "SMSOptionSendFakeDRByInSubmitRecPrefixInCU: !852, !84\n"));
+		cm.append(cust("C962", 962 + 50, "SMSOptionSendDRByInSubmitInCU: true\nSMSOptionSendFakeDRByInSubmitRecPrefixInCU: !852\n"));
+		cm.append(cust("C963", 963 + 50, ""));
+		cm.append(cust("C964", 964 + 50, "SMSOptionDRSuccessRatio: 100\nSMSOptionDRSuccessRatioPrefix: !852\n"));
 		appendCm(cm.toString());
 		for (int c : new int[] { 1001, 1002, 1003, 1005, 1006, 1010 }) route("C" + (c - 50), c, "A2PMainRouting: (Priority=30,PhonePrefix=86;852,Relay=V951)");
 		for (int c : new int[] { 1007, 1008 }) route("C" + (c - 50), c, "A2PMainRouting: (Priority=30,PhonePrefix=86,Relay=V952)");
 		route("C959", 1009, "A2PMainRouting: (Priority=30,PhonePrefix=86;852,Relay=V953)");
+		route("C961", 1011, "A2PMainRouting: (Priority=30,PhonePrefix=86;852,Relay=V953)");
+		for (int c : new int[] { 1012, 1014 }) route("C" + (c - 50), c, "A2PMainRouting: (Priority=30,PhonePrefix=86;852,Relay=V951)");
+		route("C963", 1013, "A2PMainRouting: (Priority=30,PhonePrefix=86;852,Relay=V954)");
 		Path cfg = Paths.get(home + "Gmms/GmmsConfig.properties");
 		Files.write(cfg, (new String(Files.readAllBytes(cfg), "UTF-8") + "\nAsyncSqlWriterEnable=false\nAutoInDR.DispatcherIdleSleepMs=100\nFakeDrTimeout.IdleSleepMs=100\n").getBytes("UTF-8"));
 		msmFactory = RecordingStore::new;
@@ -94,6 +102,43 @@ public class FakeDrIT extends CoreDrBizIT {
 			waitFor(() -> cdrCount(f3, "OUT_SUBMIT") >= 1, 5000);
 			Thread.sleep(800);
 			check(drs(1009, f3) == 1, "FN-03d then the last retry fails: still one DR: " + drs(1009, f3));
+
+			// ---- "!" exclusions (docs/假DR方式1按前缀排除设计.md) ----
+			m = firstTo(1011, HK, 953);
+			check(dr(1011, m.getMsgID(), 1500) == null, "FN-15a way 1 !852,!84: 852 excluded, no DR on routing");
+			fail(m, GmmsStatus.COMMUNICATION_ERROR);
+			d = dr(1011, m.getMsgID(), 5000);
+			check(d != null && d.getStatusCode() != GmmsStatus.DELIVERED.getCode(), "FN-15b 852 excluded, last retry failed: the failure DR: " + st(d));
+			m = firstTo(1011, DST, 953);
+			d = dr(1011, m.getMsgID(), 5000);
+			check(d != null && d.getStatusCode() == GmmsStatus.DELIVERED.getCode(), "FN-15c 86 not excluded: DELIVERED on routing: " + st(d));
+			fail(m, GmmsStatus.COMMUNICATION_ERROR);
+			m = firstTo(1012, HK, 951);
+			check(dr(1012, m.getMsgID(), 1500) == null, "FN-15d SMSOptionSendDRByInSubmitInCU + !852: 852 no DR on routing");
+			accept(m);
+			vendorDr(m, GmmsStatus.UNDELIVERABLE);
+			d = dr(1012, m.getMsgID(), 5000);
+			check(d != null && d.getStatusCode() == GmmsStatus.UNDELIVERABLE.getCode(), "FN-15e then the vendor's DR: " + st(d));
+			m = firstTo(1012, DST, 951);
+			check(dr(1012, m.getMsgID(), 5000) != null, "FN-15f other recipients: DR on routing");
+			fail(m, GmmsStatus.UNDELIVERABLE);
+			m = accept(firstTo(1013, DST, 954));
+			d = dr(1013, m.getMsgID(), 5000);
+			check(d != null && d.getStatusCode() == GmmsStatus.DELIVERED.getCode(), "FN-15g way 2 channel !852: 86 fake DR after the accept: " + st(d));
+			m = accept(firstTo(1013, HK, 954));
+			check(dr(1013, m.getMsgID(), 1500) == null, "FN-15h way 2 channel !852: 852 no fake DR");
+			vendorDr(m, GmmsStatus.UNDELIVERABLE);
+			d = dr(1013, m.getMsgID(), 5000);
+			check(d != null && d.getStatusCode() == GmmsStatus.UNDELIVERABLE.getCode(), "FN-15i the vendor's DR goes to it: " + st(d));
+			m = accept(firstTo(1014, DST, 951));
+			vendorDr(m, GmmsStatus.UNDELIVERABLE);
+			d = dr(1014, m.getMsgID(), 5000);
+			check(d != null && d.getStatusCode() == GmmsStatus.DELIVERED.getCode(), "FN-15j way 3 !852: 86 UNDELIV becomes DELIVERED: " + st(d));
+			m = accept(firstTo(1014, HK, 951));
+			vendorDr(m, GmmsStatus.UNDELIVERABLE);
+			d = dr(1014, m.getMsgID(), 5000);
+			check(d != null && d.getStatusCode() == GmmsStatus.UNDELIVERABLE.getCode(), "FN-15k way 3 !852: 852 keeps the vendor's status: " + st(d));
+			check(itLog("SMSOptionSendFakeDRByInSubmitRecPrefixInCU: include=[], exclude=[852, 84]"), "FN-15l INFO of the exclusions at load");
 
 			// ---- way 2: channel switch, customer opt-out; DEF-C9 case ----
 			m = accept(firstTo(1007, DST, 952));

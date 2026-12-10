@@ -43,14 +43,14 @@
 | # | 方式 | 配在 | 配置 | 默认 |
 |---|---|---|---|---|
 | 1 | 收到客户消息就回 | 客户 | `SMSOptionSendDRByInSubmitInCU`（全部号码） | `false` |
-| | | 客户 | `SMSOptionSendFakeDRByInSubmitRecPrefixInCU`（按号码前缀/国家，逗号分隔） | 空 |
+| | | 客户 | `SMSOptionSendFakeDRByInSubmitRecPrefixInCU`（按号码前缀/国家，逗号分隔；2026-12-10 起 `!` 开头表示排除，见《假DR方式1按前缀排除设计》） | 空 |
 | | | 客户 | `SMSOptionDRDelayTimeMinMaxInSec`（延迟秒数，`最小,最大` 或一个数） | `0` |
 | 2 | 收到通道 submit_sm_resp 成功就回 | 通道 | `SMSOptionSendDRByOutSubmit`（旧版是客户上的配置，现在改为配在通道上） | `false` |
-| | | 通道 | `SMSOptionRecPrefixForFakeDR`（按号码前缀，不配是全部） | 空 |
+| | | 通道 | `SMSOptionRecPrefixForFakeDR`（按号码前缀，不配是全部；支持 `!` 排除） | 空 |
 | | | 通道 | `SMSOptionDRDelayTimeMinMaxInSec`（配在通道上就是方式 2 的延迟） | `0` |
 | | | 客户 | `SMSOptionFakeDRDisable`（**新**：这个客户不接受方式 2） | `false` |
 | 3 | 真实 DR 不是 DELIVERED 时按比例改成成功 | 客户 | `SMSOptionDRSuccessRatio`（0～100） | `0`（不改写） |
-| | | 客户 | `SMSOptionDRSuccessRatioPrefix`（**新**：按号码前缀，不配是全部） | 空 |
+| | | 客户 | `SMSOptionDRSuccessRatioPrefix`（**新**：按号码前缀，不配是全部；支持 `!` 排除） | 空 |
 | 4 | 通道 N 秒不回 DR 就自动回 | 客户 | `SMSOptionFakeDRTimeoutSec`（**新**） | `0`（不启用） |
 | | | 客户 | `SMSOptionFakeDRTimeoutStatus`（**新**：`success` / `fail` / `ratio`） | `success` |
 | 共用 | 方式 1、2（以及方式 4 选 `ratio` 时）的假 DR 状态 | 客户 | `SMSOptionFakeDRSuccessRatio`（**新**，0～100） | `100` |
@@ -68,7 +68,7 @@
 
 ### 4.1 方式 1：收到客户消息就回
 
-- 条件：`SMSOptionSendDRByInSubmitInCU=true`，或接收号码匹配 `SMSOptionSendFakeDRByInSubmitRecPrefixInCU`。
+- 条件：`SMSOptionSendDRByInSubmitInCU=true`，或接收号码匹配 `SMSOptionSendFakeDRByInSubmitRecPrefixInCU`；号码命中的最长一项是 `!` 排除项时不回（压过 `SMSOptionSendDRByInSubmitInCU`），只写排除项时其他号码都回（2026-12-10，《假DR方式1按前缀排除设计》）。
 - 时机：`SyncSubmitRouter.routeSubmitSync` 里，**路由成功**、发给 Client 之前（长短信在拼好之后）。在消息上记下“客户 DR 已决定：IN_SUBMIT”（第 5 节），按客户的延迟安排发送；**消息照常外发**。
 - 之后：通道真实 DR、外发最终失败，客户都不再收到 DR，只记 CDR。
 - 重试、重路由的消息带着这个标记，不会再回一次。

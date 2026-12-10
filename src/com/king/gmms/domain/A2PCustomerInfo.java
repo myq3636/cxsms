@@ -382,6 +382,10 @@ public abstract class A2PCustomerInfo {
 	protected ArrayList<String> smsRecPrefixForFakeDR = new ArrayList<String>();
 	//send fake dr by insubmt with country
 	protected ArrayList<String> smsSendFakeDRByInSubmitRecPrefixInCU = new ArrayList<String>();
+	/** the three recipient prefix options of the fake DRs, "!" for an exclusion (docs/假DR方式1按前缀排除设计.md); the lists above keep the inclusions */
+	protected RecipientPrefixRule fakeDrInSubmitRule = RecipientPrefixRule.EMPTY;
+	protected RecipientPrefixRule fakeDrOutSubmitRule = RecipientPrefixRule.EMPTY;
+	protected RecipientPrefixRule drSuccessRatioRule = RecipientPrefixRule.EMPTY;
 	//support gateway charge feature
 	protected boolean smsOptionChargeByGateWay = false; 
 	protected boolean smsOptionChargeCountryByGateWay = false; 
@@ -1646,7 +1650,8 @@ public abstract class A2PCustomerInfo {
 		}
 		fakeDrSuccessRatio = Math.max(0, Math.min(100, cfg.getInt("SMSOptionFakeDRSuccessRatio", 100)));
 		fakeDrDisable = cfg.getBool("SMSOptionFakeDRDisable", false);
-		drSuccessRatioPrefix = prefixList(cfg.getString("SMSOptionDRSuccessRatioPrefix"));
+		drSuccessRatioRule = prefixRule("SMSOptionDRSuccessRatioPrefix", cfg.getString("SMSOptionDRSuccessRatioPrefix"));
+		drSuccessRatioPrefix = new ArrayList<String>(drSuccessRatioRule.getIncludes());
 		fakeDrTimeoutSec = Math.max(0, cfg.getInt("SMSOptionFakeDRTimeoutSec", 0));
 		smsOptionMaxReroute = Math.max(0, cfg.getInt("SMSOptionMaxReroute", 10));
 		fakeDrTimeoutStatus = cfg.getString("SMSOptionFakeDRTimeoutStatus", "success").trim().toLowerCase();
@@ -1655,37 +1660,13 @@ public abstract class A2PCustomerInfo {
 			fakeDrTimeoutStatus = "success";
 		}
 		
-		String tempSmsRecPrefixForFakeDR = cfg.getString("SMSOptionRecPrefixForFakeDR");
-		if (tempSmsRecPrefixForFakeDR != null
-				&& !"".equals(tempSmsRecPrefixForFakeDR)) {
-			try {
-				String [] tempSmsOptionSubmitRetryCodeList = tempSmsRecPrefixForFakeDR.split(",");
-				for (int i = 0; i < tempSmsOptionSubmitRetryCodeList.length; i++) {
-					smsRecPrefixForFakeDR.add(tempSmsOptionSubmitRetryCodeList[i]);
-				}
-			} catch (Exception e) {
-				log.error("load SMSOptionRecPrefixForFakeDR parameter failed, SMSOptionRecPrefixForFakeDR={}", tempSmsRecPrefixForFakeDR);
-			}
-		}else {
-			smsRecPrefixForFakeDR.clear();
-		}
+		fakeDrOutSubmitRule = prefixRule("SMSOptionRecPrefixForFakeDR", cfg.getString("SMSOptionRecPrefixForFakeDR"));
+		smsRecPrefixForFakeDR = new ArrayList<String>(fakeDrOutSubmitRule.getIncludes());
 		
 		
 		
-		String tempsmsSendFakeDRByInSubmitRecPrefixInCU = cfg.getString("SMSOptionSendFakeDRByInSubmitRecPrefixInCU");
-		if (tempsmsSendFakeDRByInSubmitRecPrefixInCU != null
-				&& !"".equals(tempsmsSendFakeDRByInSubmitRecPrefixInCU)) {
-			try {
-				String [] tempSmsOptionSubmitRetryCodeList = tempsmsSendFakeDRByInSubmitRecPrefixInCU.split(",");
-				for (int i = 0; i < tempSmsOptionSubmitRetryCodeList.length; i++) {
-					smsSendFakeDRByInSubmitRecPrefixInCU.add(tempSmsOptionSubmitRetryCodeList[i]);
-				}
-			} catch (Exception e) {
-				log.error("load smsSendFakeDRByInSubmitRecPrefixInCU parameter failed, smsSendFakeDRByInSubmitRecPrefixInCU={}", tempsmsSendFakeDRByInSubmitRecPrefixInCU);
-			}
-		}else {
-			smsSendFakeDRByInSubmitRecPrefixInCU.clear();
-		}
+		fakeDrInSubmitRule = prefixRule("SMSOptionSendFakeDRByInSubmitRecPrefixInCU", cfg.getString("SMSOptionSendFakeDRByInSubmitRecPrefixInCU"));
+		smsSendFakeDRByInSubmitRecPrefixInCU = new ArrayList<String>(fakeDrInSubmitRule.getIncludes());
 		
 		String tempsmsSecondRoutingRecPrefix = cfg.getString("SMSOptionSecondRoutingRecPrefix");
 		if (tempsmsSecondRoutingRecPrefix != null
@@ -2854,9 +2835,12 @@ public abstract class A2PCustomerInfo {
 		return sendDrByOutSubmit && isNeedFakeDRForRecPrefix(recipient);
 	}
 
-	/** customer: SMSOptionSendDRByInSubmitInCU, or the recipient in SMSOptionSendFakeDRByInSubmitRecPrefixInCU */
+	/**
+	 * customer: SMSOptionSendDRByInSubmitInCU, or the recipient in SMSOptionSendFakeDRByInSubmitRecPrefixInCU; an excluded
+	 * recipient ("!852") never, even when SMSOptionSendDRByInSubmitInCU is on; exclusions only: every other recipient
+	 */
 	public boolean isFakeDrByInSubmit(String recipient) {
-		return smsOptionSendDRByInSubmitInCU || isNeedFakeDRByInSubmitRecPrefixInCU(recipient);
+		return fakeDrInSubmitRule.decide(recipient, smsOptionSendDRByInSubmitInCU);
 	}
 
 	public List<String> getSmsOptionDRNoCreditCode() {
@@ -2873,15 +2857,7 @@ public abstract class A2PCustomerInfo {
 
 	/** customer: the recipient in SMSOptionDRSuccessRatioPrefix (empty = all) */
 	public boolean isDrSuccessRatioRecipient(String recipient) {
-		if (drSuccessRatioPrefix.isEmpty()) {
-			return true;
-		}
-		for (String prefix : drSuccessRatioPrefix) {
-			if (recipient != null && recipient.startsWith(prefix)) {
-				return true;
-			}
-		}
-		return false;
+		return drSuccessRatioRule.allows(recipient);
 	}
 
 	public int getSmsOptionMaxReroute() {
@@ -2896,16 +2872,16 @@ public abstract class A2PCustomerInfo {
 		return fakeDrTimeoutStatus;
 	}
 
-	private static ArrayList<String> prefixList(String value) {
-		ArrayList<String> l = new ArrayList<String>();
-		if (value != null) {
-			for (String p : value.split(",")) {
-				if (p.trim().length() > 0) {
-					l.add(p.trim());
-				}
-			}
+	/** a recipient prefix option with "!" exclusions: what was not taken as written a WARN, the exclusions an INFO */
+	private RecipientPrefixRule prefixRule(String option, String value) {
+		RecipientPrefixRule r = RecipientPrefixRule.parse(value);
+		for (String problem : r.getProblems()) {
+			log.warn("{}: {}: {}", shortName, option, problem);
 		}
-		return l;
+		if (r.hasExcludes()) {
+			log.info("{}: {}: {}", shortName, option, r);
+		}
+		return r;
 	}
 
 	public boolean isSmsOptionChargeByGateWay() {
@@ -3437,40 +3413,21 @@ public abstract class A2PCustomerInfo {
 
 	public void setSmsRecPrefixForFakeDR(ArrayList<String> smsRecPrefixForFakeDR) {
 		this.smsRecPrefixForFakeDR = smsRecPrefixForFakeDR;
+		fakeDrOutSubmitRule = RecipientPrefixRule.parse(smsRecPrefixForFakeDR == null ? null : String.join(",", smsRecPrefixForFakeDR));
 	}
 
+	/** the recipient in SMSOptionSendFakeDRByInSubmitRecPrefixInCU alone (not SMSOptionSendDRByInSubmitInCU) */
 	public boolean isNeedFakeDRByInSubmitRecPrefixInCU(String recipient) {
-		boolean result = true;
-		if (smsSendFakeDRByInSubmitRecPrefixInCU != null && !smsSendFakeDRByInSubmitRecPrefixInCU.isEmpty()) {
-			for (String prefix : smsSendFakeDRByInSubmitRecPrefixInCU) {
-				if(recipient.startsWith(prefix)){
-					return result;
-				}
-			}
-			return false;
-		}
-		return false;
+		return !fakeDrInSubmitRule.isEmpty() && fakeDrInSubmitRule.decide(recipient, false);
 	}
 	
 	public boolean isNullFakeDRByInSubmitRecPrefixInCU() {
-		boolean result = true;
-		if (smsSendFakeDRByInSubmitRecPrefixInCU != null && !smsSendFakeDRByInSubmitRecPrefixInCU.isEmpty()) {
-			return false;
-		}
-		return result;
+		return fakeDrInSubmitRule.isEmpty();
 	}
 	
+	/** channel: the recipient in SMSOptionRecPrefixForFakeDR (empty = all) */
 	public boolean isNeedFakeDRForRecPrefix(String recipient) {
-		boolean result = true;
-		if (smsRecPrefixForFakeDR != null && !smsRecPrefixForFakeDR.isEmpty()) {
-			for (String prefix : smsRecPrefixForFakeDR) {
-				if(recipient.startsWith(prefix)){
-					return result;
-				}
-			}
-			return false;
-		}
-		return true;
+		return fakeDrOutSubmitRule.allows(recipient);
 	}
 
 	public List<Integer> getSmsOptionSubmitErrorCodesForFakeDR() {
@@ -3707,6 +3664,8 @@ public abstract class A2PCustomerInfo {
 
 	public void setSmsSendFakeDRByInSubmitRecPrefixInCU(ArrayList<String> smsSendFakeDRByInSubmitRecPrefixInCU) {
 		this.smsSendFakeDRByInSubmitRecPrefixInCU = smsSendFakeDRByInSubmitRecPrefixInCU;
+		fakeDrInSubmitRule = RecipientPrefixRule.parse(smsSendFakeDRByInSubmitRecPrefixInCU == null ? null
+				: String.join(",", smsSendFakeDRByInSubmitRecPrefixInCU));
 	}
 
 	public boolean isSmsOptionWrMonitorCDR() {
