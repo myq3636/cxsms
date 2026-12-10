@@ -1,0 +1,33 @@
+# replay.ConfigSnapshot --target: GmmsConfig values of the replay environment.
+# Every address the production GmmsConfig has must be set here (or be allowed with --allow); the snapshot scan
+# refuses anything else. The values below are examples for one test machine.
+
+# this machine
+ServerIP=127.0.0.1
+ServiceIP=127.0.0.1
+ScreenedIPs=127.0.0.1
+DNSAddress=127.0.0.1
+NMGAddress=127.0.0.1
+
+# Redis of the replay environment
+Redis_master_host=127.0.0.1
+Redis_slave_host=127.0.0.1
+Redis_submit_master_host=127.0.0.1
+Redis_submit_slave_host=127.0.0.1
+Redis_report_master_host=127.0.0.1
+Redis_report_slave_host=127.0.0.1
+Redis_submit_masters=127.0.0.1:18387
+Redis_submit_slaves=
+Redis_report_masters=127.0.0.1:18388
+Redis_report_slaves=
+Redis_password=
+
+# MySQL of the replay environment
+DS_gmms_URL=jdbc:mysql://127.0.0.1:3306/gmms_replay?useSSL=false
+DS_gmms_Login=replay
+DS_gmms_Password=replay
+DS_backupgmms_URL=jdbc:mysql://127.0.0.1:3306/gmms_replay?useSSL=false
+DS_backupgmms_Login=replay
+DS_backupgmms_Password=replay
+# billing database: not used by the replay
+DS_ccb_URL=jdbc:mysql://127.0.0.1:9/none
