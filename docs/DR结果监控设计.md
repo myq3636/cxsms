@@ -209,6 +209,6 @@
 | `WdqExpiryIT`（手动套件，真实 MySQL，A 上）加 3 项 | 26 项全部通过：到期生成的 DR 带第 13 位（WQ-21）；通道 8 计 `none` + 2（WQ-22）；通道的 DR 到期后才来计 `late` + 1（WQ-23） |
 | `FakeDrIT`、`CoreDrBizIT`、`CsmCdrIT` | 39、41、24 项通过（DR、CDR 的行为没有变） |
 | Portal `mvn package`（JDK 8，A 上） | 37 个单元测试全部通过，新增 `GatewayMetricsQueryTest.drResultPanelsAndTable`：两张系统图的成功率、补发占比、回收率，通道图的比例，表格的“没回 = none − late”、客户的“没有 = 补发 + 放弃”、排序、补发不进成功率 |
-| 全量回归（A） | 进行中（提交时 45 / 105 个套件，没有失败；结果出来后补上） |
+| 全量回归（A，105 个套件） | 通过 2892、失败 0、已知 25、FIXED 1，没有失败的套件。`DrResultMetricsCheck` 15、`ReplayChainIT` 16、`GwMetricsAgent` 29 项（这次把 `tools/` 也拷了过去，能跑了）都通过。FIXED 是 `ServerFuncIT` 的 P-02（时序竞争、有时会通过，和这次改动无关） |
 
 没有部署到测试机：网关换 jar、Portal 测试环境重新部署后，在“网关性能监控”“客户/通道监控”上就能看到（过期补发、到期未回要一两天后才有数）。
