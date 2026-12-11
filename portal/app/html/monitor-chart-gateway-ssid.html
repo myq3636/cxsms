@@ -76,7 +76,7 @@
                     </div>
                 </div>
             </form>
-            <div class="gw-note">数据来自网关的按 ssid 计数（Metrics.Ssid.Enable）。DR 成功率、按国家的量请看
+            <div class="gw-note">数据来自网关的按 ssid 计数（Metrics.Ssid.Enable；DR 结果是 Metrics.DrResult.Ssid.Enable，默认开）。按国家的量、按 CDR 的成功率请看
                 <a href="javascript:;" id="to-cdr" style="color:#2563eb">监控消息图表（CDR）→</a></div>
         </div>
 
@@ -90,6 +90,11 @@
             </div>
         </div>
 
+        <div class="gw-section" id="sec-drtable">
+            <div class="gw-section-head"><h2 id="dr-title">客户DR结果</h2><span class="gw-section-note" id="dr-note">所选时间内每个客户收到的 DR：成功、失败、没有（过期补发 + 送达失败）。点表头排序，点一行在下面看它的明细</span></div>
+            <div class="gw-section-body"><div class="gw-dr-wrap"><table class="gw-dr-table" id="dr-table"></table></div></div>
+        </div>
+
         <div class="gw-section" id="sec-detail">
             <div class="gw-section-head"><h2>明细</h2><span id="gw-current" class="gw-current"></span></div>
             <div class="gw-section-body gw-grid">
@@ -97,9 +102,11 @@
                 <div class="gw-card view-customer" data-chart="c-ratio"></div>
                 <div class="gw-card view-customer" data-chart="c-dr"></div>
                 <div class="gw-card view-customer" data-chart="c-drWindow"></div>
+                <div class="gw-card view-customer" data-chart="c-drResult"></div>
                 <div class="gw-card view-channel" data-chart="h-funnel" style="display:none"></div>
                 <div class="gw-card view-channel" data-chart="h-flow" style="display:none"></div>
                 <div class="gw-card view-channel" data-chart="h-drReturn" style="display:none"></div>
+                <div class="gw-card view-channel" data-chart="h-drResult" style="display:none"></div>
                 <div class="gw-card view-channel" data-chart="h-rtt" style="display:none"></div>
             </div>
         </div>

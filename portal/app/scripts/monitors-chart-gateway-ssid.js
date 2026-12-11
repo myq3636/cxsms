@@ -2,10 +2,10 @@
 layui.use(['form', 'layer'], function () {
     var form = layui.form;
     var VIEWS = {
-        customer: { label: '客户', panels: ['funnel', 'ratio', 'dr', 'drWindow'], prefix: 'c-',
+        customer: { label: '客户', panels: ['funnel', 'ratio', 'dr', 'drWindow', 'drResult'], prefix: 'c-',
             tops: [{ id: 'c-top', stage: 'insubmit', action: 'received', title: '提交量最多的客户', stack: true },
                    { id: 'c-topRejected', stage: 'insubmit', action: 'rejected_before_redis', title: '被拒最多的客户', bar: true }] },
-        channel: { label: '通道', panels: ['funnel', 'flow', 'drReturn'], prefix: 'h-',
+        channel: { label: '通道', panels: ['funnel', 'flow', 'drReturn', 'drResult'], prefix: 'h-',
             tops: [{ id: 'h-top', stage: 'outsubmit', action: 'smpp_sent,http_sent', title: '发送量最多的通道', stack: true },
                    { id: 'h-topFailed', stage: 'outsubmit', action: 'failed_before_response,window_full', title: '发送失败和窗口满最多的通道', bar: true }] }
     };
@@ -51,8 +51,64 @@ layui.use(['form', 'layer'], function () {
         $('#gw-current a').on('click', function () { pick(''); });
     }
 
+    /* the DR results of the period, a row per customer / channel (docs/DR结果监控设计.md); sorted by a column, a row picks it */
+    var DR_COLUMNS = {
+        customer: [['ssid', '客户'], ['expected', '应回'], ['success', '成功'], ['fail', '失败'], ['none', '没有'], ['expiry', '其中过期补发'],
+            ['giveUp', '其中送达失败'], ['successRate', '成功率%'], ['noRequest', '没要DR']],
+        channel: [['ssid', '通道'], ['expected', '应回'], ['success', '成功'], ['fail', '失败'], ['none', '没回'], ['late', '到期后才回'],
+            ['successRate', '成功率%'], ['returnRate', '回收率%']]
+    };
+    var drData = { rows: [] }, drSort = { key: 'none', desc: true };
+
+    function drCell(row, key) {
+        var v = row[key];
+        if (key === 'ssid') return GW.esc(GW.nameOf(v));
+        if (v === null || v === undefined) return '—';
+        return GW.esc(v);
+    }
+
+    function renderDr() {
+        var view = $('#view').val(), cols = DR_COLUMNS[view], rows = (drData.rows || []).slice();
+        rows.sort(function (a, b) {
+            var x = a[drSort.key], y = b[drSort.key];
+            if (drSort.key === 'ssid') { x = GW.nameOf(x); y = GW.nameOf(y); }
+            if (x === null || x === undefined) return 1;
+            if (y === null || y === undefined) return -1;
+            var c = typeof x === 'string' ? x.localeCompare(y) : x - y;
+            return drSort.desc ? -c : c;
+        });
+        var h = '<thead><tr>' + $.map(cols, function (c) {
+            return '<th data-key="' + c[0] + '">' + c[1] + (drSort.key === c[0] ? (drSort.desc ? ' ▼' : ' ▲') : '') + '</th>';
+        }).join('') + '</tr></thead><tbody>';
+        h += rows.length ? $.map(rows, function (r) {
+            return '<tr class="gw-dr-row" data-ssid="' + r.ssid + '">' + $.map(cols, function (c) {
+                return '<td' + (c[0] === 'none' && r.none > 0 ? ' class="gw-bad"' : '') + '>' + drCell(r, c[0]) + '</td>';
+            }).join('') + '</tr>';
+        }).join('') : '<tr><td colspan="' + cols.length + '" style="text-align:center">所选时间内没有数据（网关 Metrics.DrResult.Ssid.Enable 打开、升级到带 DR 结果计数的版本后才有）</td></tr>';
+        $('#dr-table').html(h + '</tbody>');
+        $('#dr-table th').on('click', function () {
+            var k = $(this).attr('data-key');
+            drSort = { key: k, desc: drSort.key === k ? !drSort.desc : k !== 'ssid' };
+            renderDr();
+        });
+        $('#dr-table tr.gw-dr-row').on('click', function () { pick($(this).attr('data-ssid')); });
+    }
+
+    function loadDr() {
+        var p = f();
+        $('#dr-title').text(VIEWS[p.view].label + 'DR结果');
+        $('#dr-note').text(p.view === 'channel'
+            ? '所选时间内每个通道回的 DR：成功、失败、没回（到期时没回、之后也没来）。“没回”到期才确定（一两天），看一天、一周比较准。点表头排序，点一行在下面看它的明细'
+            : '所选时间内每个客户收到的 DR：成功（含假 DR）、失败、没有（过期补发 + 送达失败），以及没要 DR 的。点表头排序，点一行在下面看它的明细');
+        GW.get('chart/gwSsid/drTable', { view: p.view, period: p.period }, function (d) {
+            drData = d;
+            renderDr();
+        });
+    }
+
     function loadAll() {
         var p = f(), v = VIEWS[p.view];
+        loadDr();
         var who = p.ssid ? GW.nameOf(p.ssid) : '全部' + v.label;
         current();
         $.each(v.panels, function (i, panel) {

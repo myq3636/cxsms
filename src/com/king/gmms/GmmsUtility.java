@@ -1043,6 +1043,7 @@ public class GmmsUtility {
 		double metricsMinTps = doubleProp(props, "Metrics.MinTPS", 0.01);
 		boolean metricsSsidEnable = Boolean.parseBoolean(props.getProperty("Metrics.Ssid.Enable", "false").trim());
 		MetricsNames.configureSsidMetrics(metricsSsidEnable);
+		com.king.gmms.metrics.DrResultMetrics.configureSsid(Boolean.parseBoolean(props.getProperty("Metrics.DrResult.Ssid.Enable", "true").trim()));
 		MetricsNames.configureBindMetrics(Boolean.parseBoolean(props.getProperty("Metrics.Bind.Enable", "false").trim()));
 		MetricsReporter.getInstance().configureOutput(props.getProperty("Metrics.Format", "json").trim(),
 				Boolean.parseBoolean(props.getProperty("Metrics.Redis.Enable", "true").trim()),
@@ -1129,7 +1130,7 @@ public class GmmsUtility {
 			"MaxMessageExpireTimeFromCust", "CDRFileSwitchInterval", "CDRFileMaxSize",
 			"MessageIdIncludeNodeId", "ScreenedIPs", "LoopbackAddresses", "Metrics.Enable", "Metrics.ReportIntervalSeconds",
 			"Metrics.LogLevel", "Metrics.PrintZero", "Metrics.PrintGauge", "Metrics.MinTPS",
-			"Metrics.Ssid.Enable", "Metrics.Bind.Enable", "Metrics.Format", "Metrics.Redis.Enable",
+			"Metrics.Ssid.Enable", "Metrics.DrResult.Ssid.Enable", "Metrics.Bind.Enable", "Metrics.Format", "Metrics.Redis.Enable",
 			"Metrics.Alert.StreamLagMs", "Metrics.Alert.VendorRttMs", "Metrics.Alert.DbPoolWaiting",
 			"Metrics.Alert.ConsumerFailRatio", "Metrics.Alert.RepeatSeconds",
 			"AutoInDR.DelayDispatcherEnable", "AutoInDR.DelayBatchSize",
@@ -1345,6 +1346,7 @@ public class GmmsUtility {
 				|| "RedisStreamMonitor.Enable".equals(key)
 				|| "Metrics.Enable".equals(key) || "Metrics.PrintZero".equals(key)
 				|| "Metrics.PrintGauge".equals(key) || "Metrics.Ssid.Enable".equals(key)
+				|| "Metrics.DrResult.Ssid.Enable".equals(key)
 				|| "Metrics.Bind.Enable".equals(key) || "Metrics.Redis.Enable".equals(key)
 				|| "AutoInDR.DelayDispatcherEnable".equals(key)
 				|| "MQM.ActiveStandbyEnable".equals(key)

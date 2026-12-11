@@ -46,6 +46,11 @@ public class WdqExpiryIT extends CoreBizSupport {
 		return m;
 	}
 
+	/** the DR result counter of a channel (DrResultMetrics) */
+	static long drCounter(int rssid, String action) {
+		return com.king.gmms.metrics.MetricsCollector.getInstance().getCounter(com.king.gmms.metrics.MetricsNames.metric("ssid." + rssid + ".indr." + action));
+	}
+
 	static GmmsMessage find(List<GmmsMessage> l, String id) {
 		if (l != null) for (GmmsMessage m : l) if (id.equals(m.getMsgID())) return m;
 		return null;
@@ -91,6 +96,8 @@ public class WdqExpiryIT extends CoreBizSupport {
 			int fin = GmmsUtility.getInstance().getFinalExpireTimeInMinute() - GmmsUtility.getInstance().getExpireTimeInMinute();
 			System.out.println("INFO zone " + TimeZone.getDefault().getID() + ", final expiry " + fin + " min after the expiry");
 
+			com.king.gmms.metrics.MetricsCollector.getInstance().setEnabled(true);
+			long none0 = drCounter(8, "none"), late0 = drCounter(8, "late");
 			check(msm.insertMessageToDB(waiting("WA", 61, -1), MessageStoreManager.WDQ), "WQ-00 inserted into WDQ");
 			msm.insertMessageToDB(waiting("WB", 61, 5), MessageStoreManager.WDQ);
 			msm.insertMessageToDB(waiting("WC", 62, -1), MessageStoreManager.WDQ);
@@ -108,6 +115,10 @@ public class WdqExpiryIT extends CoreBizSupport {
 			check(b == null, "WQ-04 expiry in 5 min: no DR yet (the real now made it 8 h past in +8)");
 			check(d == null, "WQ-05 past the final expiry: no DR");
 			check(a != null && a.getRSsID() == 8 && a.getOSsID() == 61 && "OUT-WA".equals(a.getOutMsgID()), "WQ-06 the DR is the MT's (ossid, rssid, outMsgId kept)");
+			// docs/DR结果监控设计.md: the gateway's DRs marked, the channel's DR counted as not come by the expiry
+			check(a != null && c != null && a.getMilterActionCode(com.king.gmms.metrics.DrResultMetrics.EXPIRY_BIT)
+					&& c.getMilterActionCode(com.king.gmms.metrics.DrResultMetrics.EXPIRY_BIT), "WQ-21 the DRs made at the expiry carry bit 13");
+			check(drCounter(8, "none") == none0 + 2, "WQ-22 channel 8: none + 2 (WA, WC waited for its DR): " + (drCounter(8, "none") - none0));
 			// the customer's expiry is before the vendor's final expiry: the row stays, marked Retrieved, for the vendor's DR
 			check(count("MsgID IN ('WA','WC') AND StatusCode=12000 AND ActionCode=0") == 2 && count("MsgID IN ('WB','WD') AND StatusCode=0") == 2,
 					"WQ-07 the DR'd rows marked Retrieved (12000, ActionCode 0), the others unchanged: "
@@ -123,6 +134,7 @@ public class WdqExpiryIT extends CoreBizSupport {
 				msm.handleOutDeliveryReportReq(late);
 				Thread.sleep(500);
 				check(count("MsgID='WA'") == 0, "WQ-08b the late DR: its row deleted");
+				check(drCounter(8, "late") == late0 + 1, "WQ-23 the channel's DR after the expiry: late + 1 (never came = none - late)");
 				check(inStreams("stream:dr:pending:61*", "WA").isEmpty() && inStreams("stream:mqm*", "WA").isEmpty(),
 						"WQ-08c the late DR is not sent to the customer again (only its CDR)");
 			}

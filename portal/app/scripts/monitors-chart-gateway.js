@@ -1,15 +1,15 @@
 /* 网关性能监控 (monitor-chart-gateway.html): the key numbers, machines and modules, the system panels by section, the alerts */
 layui.use(['form', 'layer'], function () {
     var form = layui.form;
-    var PANELS = ['throughput', 'failure', 'e2e', 'flow', 'backlog', 'pending', 'lag', 'consumer', 'vendorRtt', 'vendorDr',
+    var PANELS = ['throughput', 'failure', 'e2e', 'flow', 'drCustomer', 'drChannel', 'backlog', 'pending', 'lag', 'consumer', 'vendorRtt', 'vendorDr',
         'redisOp', 'dbOp', 'jvm', 'gc', 'resource', 'host', 'redisMem'];
     var BY_CHANNEL = { vendorRtt: true, vendorDr: true };
     // the machines' panels: every host, the module filters do not apply
     var HOST_PANELS = { host: true, redisMem: true };
     // the panels 对比 adds the earlier window to (业务流量): the others would double tens of lines
-    var COMPARE_PANELS = { throughput: true, failure: true, e2e: true, flow: true };
+    var COMPARE_PANELS = { throughput: true, failure: true, e2e: true, flow: true, drCustomer: true, drChannel: true };
     // a customer chosen in 业务流量: these charts show its counts by ssid (the customer panels of 客户/通道监控)
-    var CUSTOMER_PANELS = { throughput: 'funnel', failure: 'ratio', flow: 'dr' };
+    var CUSTOMER_PANELS = { throughput: 'funnel', failure: 'ratio', flow: 'dr', drCustomer: 'drResult' };
     var STATUS = { ok: '正常', late: '延迟', offline: '离线', agent_lost: '采集中断' };
     var SERVER = /^(multismppserver|sslsmppserver|commonhttpserver|peeringtcp2server)/, CLIENT = /^(multismppclient|commonhttpclient)/;
     var timer = null;

@@ -3,6 +3,7 @@ SmsUiCommandCheck com.king.mgt.connection.SmsUiCommandCheck unit
 InlineDrCheck com.king.message.gmms.InlineDrCheck unit
 MessageIdCheck com.king.message.gmms.MessageIdCheck unit
 ShardPlanCheck com.king.gmms.ha.ShardPlanCheck unit
+DrResultMetricsCheck com.king.gmms.metrics.DrResultMetricsCheck unit
 RecipientPrefixRuleCheck com.king.gmms.domain.RecipientPrefixRuleCheck unit
 SenderPaceCheck com.king.gmms.mqm.SenderPaceCheck unit
 ShardHashCheck com.king.gmms.messagequeue.ShardHashCheck unit

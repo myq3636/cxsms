@@ -276,6 +276,73 @@ public class GatewayMetricsQueryTest {
                 line(SeriesBuilder.buildSsid(GatewayMetricPanels.CUSTOMER.get("funnel"), rows, BUCKETS, 300, true), "收到").data[0], 1e-9);
     }
 
+    /** docs/DR结果监控设计.md: the DR result panels and the table of the customers / channels */
+    @Test
+    public void drResultPanelsAndTable() {
+        List<GwRows.Point> rows = new ArrayList<GwRows.Point>();
+        int C = GatewayMetricCatalog.COUNTER;
+        rows.add(p(B0, "coreengine1", "business.core.outdr.success", C, 90, 60, 0, null, null));
+        rows.add(p(B0, "coreengine1", "business.core.outdr.fail", C, 10, 60, 0, null, null));
+        rows.add(p(B0, "multismppmqm1", "business.core.outdr.expiry_delivered", C, 25, 60, 0, null, null));
+        rows.add(p(B0, "coreengine1", "business.core.indr.success", C, 80, 60, 0, null, null));
+        rows.add(p(B0, "coreengine1", "business.core.indr.fail", C, 20, 60, 0, null, null));
+        rows.add(p(B0, "coreengine1", "business.core.indr.expected", C, 200, 60, 0, null, null));
+        List<SeriesBuilder.Line> cu = SeriesBuilder.build(GatewayMetricPanels.SYSTEM.get("drCustomer"), rows, BUCKETS, 60, "p95");
+        assertArrayEquals("success / (success + fail)", new Double[] { 90.0, null, null }, line(cu, "成功率").data);
+        assertEquals("made at the expiry / (success + fail + made)", 20.0, line(cu, "补发占比").data[0], 1e-9);
+        assertNull("the denominators are not drawn", line(cu, "_done"));
+        List<SeriesBuilder.Line> ch = SeriesBuilder.build(GatewayMetricPanels.SYSTEM.get("drChannel"), rows, BUCKETS, 60, "p95");
+        assertEquals(80.0, line(ch, "成功率").data[0], 1e-9);
+        assertEquals("(success + fail) / expected", 50.0, line(ch, "回收率").data[0], 1e-9);
+
+        List<GwRows.SsidPoint> s = new ArrayList<GwRows.SsidPoint>();
+        s.add(sp(B0, "indr", "success", 70));
+        s.add(sp(B0, "indr", "fail", 30));
+        s.add(sp(B0, "indr", "expected", 120));
+        List<SeriesBuilder.Line> sl = SeriesBuilder.buildSsid(GatewayMetricPanels.CHANNEL.get("drResult"), s, BUCKETS, 300, false);
+        assertEquals(70.0, line(sl, "成功率").data[0], 1e-9);
+        assertEquals(83.3, line(sl, "回收率").data[0], 0.05);
+        assertNotNull(GatewayMetricPanels.CUSTOMER.get("drResult"));
+
+        // the table: channel never came = none - late; customer none = made at the expiry + given up
+        List<GwRows.SsidPoint> t = new ArrayList<GwRows.SsidPoint>();
+        t.add(tp(81, "success", 90));
+        t.add(tp(81, "fail", 10));
+        t.add(tp(81, "expected", 120));
+        t.add(tp(81, "none", 15));
+        t.add(tp(81, "late", 5));
+        t.add(tp(82, "success", 50));
+        t.add(tp(82, "none", 40));
+        java.util.Map<String, Object> ch2 = com.liugh.service.impl.GatewayMetricsQueryServiceImpl.drRows(true, t, B0, B1);
+        @SuppressWarnings("unchecked")
+        List<java.util.Map<String, Object>> rs = (List<java.util.Map<String, Object>>) ch2.get("rows");
+        assertEquals("sorted by never came: 82 (40) first", 82, rs.get(0).get("ssid"));
+        java.util.Map<String, Object> r81 = rs.get(1);
+        assertEquals(10L, r81.get("none"));
+        assertEquals(90.0, r81.get("successRate"));
+        assertEquals(83.3, (Double) r81.get("returnRate"), 0.05);
+        assertNull("no expected: no return rate", rs.get(0).get("returnRate"));
+        t.clear();
+        t.add(tp(1001, "success", 8));
+        t.add(tp(1001, "expiry_delivered", 3));
+        t.add(tp(1001, "expiry_expired", 1));
+        t.add(tp(1001, "give_up", 2));
+        t.add(tp(1001, "no_request", 7));
+        @SuppressWarnings("unchecked")
+        java.util.Map<String, Object> c1 = ((List<java.util.Map<String, Object>>) com.liugh.service.impl.GatewayMetricsQueryServiceImpl
+                .drRows(false, t, B0, B1).get("rows")).get(0);
+        assertEquals(4L, c1.get("expiry"));
+        assertEquals(6L, c1.get("none"));
+        assertEquals(7L, c1.get("noRequest"));
+        assertEquals("the expiry DRs are not in the success rate", 100.0, c1.get("successRate"));
+    }
+
+    static GwRows.SsidPoint tp(int ssid, String action, long cnt) {
+        GwRows.SsidPoint r = sp(null, "x", action, cnt);
+        r.ssid = ssid;
+        return r;
+    }
+
     static GwRows.SsidPoint sp(Date b, String stage, String action, long cnt) {
         GwRows.SsidPoint r = new GwRows.SsidPoint();
         r.bucket = b;

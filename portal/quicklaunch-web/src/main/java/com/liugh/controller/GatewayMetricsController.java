@@ -107,6 +107,13 @@ public class GatewayMetricsController {
         return answer(admin, () -> queryService.ssidTop(view, stage, action, period, n, unit));
     }
 
+    @GetMapping("/chart/gwSsid/drTable")
+    public ResponseModel<Object> drTable(@CurrentUser AdminInfo admin,
+            @RequestParam(name = "view", defaultValue = "customer", required = false) String view,
+            @RequestParam(name = "period", defaultValue = "1d", required = false) String period) {
+        return answer(admin, () -> queryService.drTable(view, period));
+    }
+
     @GetMapping("/chart/gwSsid/ssids")
     public ResponseModel<Object> ssids(@CurrentUser AdminInfo admin,
             @RequestParam(name = "view", defaultValue = "customer", required = false) String view) {

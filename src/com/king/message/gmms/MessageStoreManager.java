@@ -1275,6 +1275,7 @@ public class MessageStoreManager extends DataManager {
 			RetryPolicyManager.getInstance().doRetryPolicy(message);
 			// int defaultExpireTime = gmmsUtility.getExpireTimeInMinute();
 			if (RetryPolicyManager.getInstance().isLastRetry(message)) {
+				com.king.gmms.metrics.DrResultMetrics.onGiveUp(message);
 				clearMessage(message, RDQ);
 			} else {
 				if (RDQ.equalsIgnoreCase(message.getOriginalQueue())) {
@@ -1299,6 +1300,7 @@ public class MessageStoreManager extends DataManager {
 			message.setStatusText(GmmsStatus.getStatus(message.getStatusCode())
 					.getText());
 			gmmsUtility.getCdrManager().logOutDeliveryReportRes(message);
+			com.king.gmms.metrics.DrResultMetrics.onLate(message);
 		} else {
 			message.setStatusText(GmmsStatus.getStatus(message.getStatusCode())
 					.getText());
@@ -1849,6 +1851,7 @@ public class MessageStoreManager extends DataManager {
 		if (GmmsMessage.MSG_TYPE_DELIVERY_REPORT.equalsIgnoreCase(messageType)) {
 			cdrManager.logInDeliveryReportRes(message);
 			if (RetryPolicyManager.getInstance().isLastRetry(message)) {
+				com.king.gmms.metrics.DrResultMetrics.onGiveUp(message);
 				clearMessage(message, RDQ);
 			} else {
 				if (RDQ.equalsIgnoreCase(message.getOriginalQueue())) {
@@ -2796,6 +2799,10 @@ public class MessageStoreManager extends DataManager {
 					GmmsMessage newMsg = new GmmsMessage();
 					assignValue(rs, newMsg);
 					newMsg.setActionCode(0);
+					// sent to the channel and still waiting for its DR (docs/DR结果监控设计.md: the channel's DR never came)
+					int waitedStatus = newMsg.getStatusCode();
+					boolean waitedForChannel = WDQ.equalsIgnoreCase(table)
+							&& (waitedStatus == 0 || waitedStatus == 9005 || waitedStatus == 10105);
 					switch (newMsg.getStatusCode()) {
 					case 0:
 						if (ctm.isSupportExpiredDR(newMsg.getOSsID())) {
@@ -2874,9 +2881,14 @@ public class MessageStoreManager extends DataManager {
 						messages.add(newMsg);
 					}
 
-					if (WDQ.equalsIgnoreCase(table)
-							&& isRSSIDLongerThanOSSID(newMsg,
-									defaultExpireTime, defaultFinalExpireTime)) {
+					boolean keptForChannel = WDQ.equalsIgnoreCase(table)
+							&& isRSSIDLongerThanOSSID(newMsg, defaultExpireTime, defaultFinalExpireTime);
+					// the DRs made here are the gateway's; the channel's DR has not come by the expiry (a kept row may
+					// still get it: counted late in handleOutDeliveryReportReq)
+					for (int i = messages.size() - 1; i >= 0 && messages.get(i).getRowId() == newMsg.getRowId(); i--) {
+						com.king.gmms.metrics.DrResultMetrics.onExpiry(messages.get(i), waitedForChannel);
+					}
+					if (keptForChannel) {
 						updateMessageIds.add(rs.getInt("ID"));
 					} else {
 						deleteMessageIds.add(rs.getInt("ID"));

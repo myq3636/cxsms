@@ -226,6 +226,29 @@ public final class GatewayMetricPanels {
                 sum("_core_received", C, "business.core.submit.received_from_stream"),
                 ratio("拒绝率", "入口拒绝", "_received"),
                 ratio("路由失败率", "路由失败", "_core_received")));
+        // the DR results (docs/DR结果监控设计.md, gateway DrResultMetrics): the customers' DRs, the channels' DRs
+        add(m, new Panel("drCustomer", "给客户的DR结果", "TPS", "%", 0, false,
+                sum("成功", C, "business.core.outdr.success"),
+                sum("失败", C, "business.core.outdr.fail"),
+                sum("过期补发", C, "business.core.outdr.expiry_expired", "business.core.outdr.expiry_delivered", "business.core.outdr.expiry_undeliv"),
+                sum("送达客户失败", C, "business.core.outdr.give_up"),
+                sum("没要DR", C, "business.core.outdr.no_request"),
+                sum("应回", C, "business.core.outdr.expected"),
+                sum("其中假DR", C, "business.core.outdr.fake_success", "business.core.outdr.fake_fail"),
+                sum("_done", C, "business.core.outdr.success", "business.core.outdr.fail"),
+                sum("_all", C, "business.core.outdr.success", "business.core.outdr.fail", "business.core.outdr.expiry_expired",
+                        "business.core.outdr.expiry_delivered", "business.core.outdr.expiry_undeliv"),
+                ratio("成功率", "成功", "_done"),
+                ratio("补发占比", "过期补发", "_all")));
+        add(m, new Panel("drChannel", "通道回的DR结果", "TPS", "%", 0, false,
+                sum("成功", C, "business.core.indr.success"),
+                sum("失败", C, "business.core.indr.fail"),
+                sum("到期未回", C, "business.core.indr.none"),
+                sum("到期后才回", C, "business.core.indr.late"),
+                sum("应回", C, "business.core.indr.expected"),
+                sum("_done", C, "business.core.indr.success", "business.core.indr.fail"),
+                ratio("成功率", "成功", "_done"),
+                ratio("回收率", "_done", "应回")));
         add(m, new Panel("flow", "流控", "次/秒", "ms", 0, false,
                 sum("发送窗口满", C, "business.client.submit.window_full"),
                 sum("DR窗口满", C, "business.server.dr.window_full"),
@@ -361,6 +384,11 @@ public final class GatewayMetricPanels {
                 sc("生成DR", "outdr", "routed_to_redis"), sc("发给客户", "outdr", "sent_to_customer"),
                 sc("发送失败", "outdr", "failed_to_customer"), sc("写失败转DB", "outdr", "routing_failed")));
         c.put("drWindow", new SsidPanel("drWindow", "客户DR窗口满（次）", null, sc("窗口满", "outdr", "window_full")));
+        c.put("drResult", new SsidPanel("drResult", "客户DR结果", "%",
+                sc("成功", "outdr", "success"), sc("失败", "outdr", "fail"),
+                sc("过期补发", "outdr", "expiry_expired", "expiry_delivered", "expiry_undeliv"),
+                sc("送达客户失败", "outdr", "give_up"), sc("没要DR", "outdr", "no_request"), sc("应回", "outdr", "expected"),
+                hidden("done", "outdr", "success", "fail"), sratio("成功率", "成功", "_done")));
         CUSTOMER = Collections.unmodifiableMap(c);
 
         Map<String, SsidPanel> h = new LinkedHashMap<String, SsidPanel>();
@@ -373,6 +401,10 @@ public final class GatewayMetricPanels {
         h.put("drReturn", new SsidPanel("drReturn", "通道DR回收", "%",
                 sc("收到DR", "indr", "received"), sc("Core处理", "indr", "processed"),
                 hidden("sent", "outsubmit", "smpp_sent", "http_sent"), sratio("DR回收比", "收到DR", "_sent")));
+        h.put("drResult", new SsidPanel("drResult", "通道DR结果", "%",
+                sc("成功", "indr", "success"), sc("失败", "indr", "fail"), sc("到期未回", "indr", "none"),
+                sc("到期后才回", "indr", "late"), sc("应回", "indr", "expected"),
+                hidden("done", "indr", "success", "fail"), sratio("成功率", "成功", "_done"), sratio("回收率", "_done", "应回")));
         CHANNEL = Collections.unmodifiableMap(h);
     }
 

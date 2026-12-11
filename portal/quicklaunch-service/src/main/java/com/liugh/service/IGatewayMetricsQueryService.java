@@ -30,4 +30,7 @@ public interface IGatewayMetricsQueryService {
 
     /** 最近 7 天出现过的客户或通道 ssid */
     Map<String, Object> ssids(String view);
+
+    /** the DR results of the customers (outdr) or the channels (indr) in the period, a row per ssid (docs/DR结果监控设计.md) */
+    Map<String, Object> drTable(String view, String period);
 }

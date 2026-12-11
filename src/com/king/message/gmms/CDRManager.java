@@ -1,5 +1,6 @@
 package com.king.message.gmms;
 
+import com.king.gmms.metrics.DrResultMetrics;
 import com.king.gmms.messagequeue.StreamAttempt;
 import java.util.Date;
 
@@ -101,6 +102,7 @@ public class CDRManager {
 		boolean written = cdrAsynWriter.recoreCDR(cdrStr + "\n") || cdrWriter.recoreCDR(cdrStr + "\n");
 		if (written) {
 			logCdr(cdr);
+			DrResultMetrics.onCdr(cdr);
 		} else {
 			log.error(cdr, "[CDR] {} not written (async queue and file writer both failed)", cdr.getCdrType());
 		}
@@ -201,6 +203,7 @@ public class CDRManager {
 			sb.append(billingStatus.getBillingCode());
 			stmt = sb.toString();
 			logCdr(cdr);
+			DrResultMetrics.onCdr(cdr);
 			if (log.isDebugEnabled()) {
 				log.debug(new StringBuilder(" ").append(cdr.getMsgID()).append(
 						" CDR: ").append(sb).toString());

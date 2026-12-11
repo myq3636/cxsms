@@ -80,6 +80,7 @@ public final class FakeDr {
 
 	private static void send(GmmsMessage mt, GmmsMessage dr, String mode, int delaySec) {
 		mt.setMilterActionCode(GIVEN_BIT, true);
+		com.king.gmms.metrics.DrResultMetrics.onFake(dr);
 		log.info(mt, "[FAKE-DR] mode={} ossid={} rssid={} status={} delaySec={}", mode, mt.getOSsID(), mt.getRSsID(),
 				dr.getStatusCode(), delaySec);
 		store().insertMsgForDRDelay(dr, delaySec);

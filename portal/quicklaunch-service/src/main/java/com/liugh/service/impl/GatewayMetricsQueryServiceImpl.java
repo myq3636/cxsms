@@ -358,6 +358,65 @@ public class GatewayMetricsQueryServiceImpl implements IGatewayMetricsQueryServi
         return out;
     }
 
+    /** the actions of the DR result table, by view */
+    static final List<String> CUSTOMER_DR = Arrays.asList("expected", "success", "fail", "expiry_expired", "expiry_delivered",
+            "expiry_undeliv", "give_up", "no_request");
+    static final List<String> CHANNEL_DR = Arrays.asList("expected", "success", "fail", "none", "late");
+
+    @Override
+    public Map<String, Object> drTable(String view, String period) {
+        boolean channel = "channel".equals(view);
+        GatewayMetricsWindow p = GatewayMetricsWindow.of(period, new Date());
+        List<Date> buckets = p.ssidBuckets();
+        Date from = buckets.get(0), to = GatewayMetricsTables.end(buckets.get(buckets.size() - 1), p.ssidGranularity);
+        List<GwRows.SsidPoint> rows = query.selectSsidTotals(p.ssidTable, settings.getCluster(), from, to,
+                channel ? "indr" : "outdr", channel ? CHANNEL_DR : CUSTOMER_DR);
+        return drRows(channel, rows, from, to);
+    }
+
+    /** a row per ssid: the counts, the never-come (channel: none - late; customer: made at the expiry + given up), the rates */
+    public static Map<String, Object> drRows(boolean channel, List<GwRows.SsidPoint> rows, Date from, Date to) {
+        Map<Integer, Map<String, Long>> by = new TreeMap<Integer, Map<String, Long>>();
+        for (GwRows.SsidPoint r : rows) {
+            by.computeIfAbsent(r.ssid, k -> new HashMap<String, Long>()).merge(r.action, r.cnt, Long::sum);
+        }
+        List<Map<String, Object>> out = new ArrayList<Map<String, Object>>();
+        for (Map.Entry<Integer, Map<String, Long>> e : by.entrySet()) {
+            Map<String, Long> c = e.getValue();
+            long success = c.getOrDefault("success", 0L), fail = c.getOrDefault("fail", 0L), expected = c.getOrDefault("expected", 0L);
+            Map<String, Object> m = new LinkedHashMap<String, Object>();
+            m.put("ssid", e.getKey());
+            m.put("expected", expected);
+            m.put("success", success);
+            m.put("fail", fail);
+            if (channel) {
+                long none = c.getOrDefault("none", 0L), late = c.getOrDefault("late", 0L);
+                m.put("none", Math.max(0L, none - late));
+                m.put("late", late);
+                m.put("returnRate", expected > 0 ? round1(100.0 * (success + fail) / expected) : null);
+            } else {
+                long expiry = c.getOrDefault("expiry_expired", 0L) + c.getOrDefault("expiry_delivered", 0L) + c.getOrDefault("expiry_undeliv", 0L);
+                m.put("expiry", expiry);
+                m.put("giveUp", c.getOrDefault("give_up", 0L));
+                m.put("none", expiry + c.getOrDefault("give_up", 0L));
+                m.put("noRequest", c.getOrDefault("no_request", 0L));
+            }
+            m.put("successRate", success + fail > 0 ? round1(100.0 * success / (success + fail)) : null);
+            out.add(m);
+        }
+        out.sort((x, y) -> Long.compare((Long) y.get("none"), (Long) x.get("none")));
+        Map<String, Object> r = new LinkedHashMap<String, Object>();
+        r.put("view", channel ? "channel" : "customer");
+        r.put("from", from.getTime());
+        r.put("to", to.getTime());
+        r.put("rows", out);
+        return r;
+    }
+
+    static Double round1(double v) {
+        return Math.round(v * 10) / 10.0;
+    }
+
     // ---------------------------------------------------------------- helpers
 
     static final String[] OVERVIEW_COLUMNS = { "inTps", "outTps", "drTps", "backlog", "lagP95", "rttP95", "e2eP95" };

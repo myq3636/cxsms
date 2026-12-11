@@ -75,6 +75,11 @@ public interface GwMetricQueryMapper {
             @Param("actions") Collection<String> actions, @Param("ssids") Collection<Integer> ssids,
             @Param("byDay") boolean byDay);
 
+    /** by ssid and action: the totals of the actions of a stage (bucket not set) */
+    List<GwRows.SsidPoint> selectSsidTotals(@Param("table") String table, @Param("cluster") String cluster,
+            @Param("from") Date from, @Param("to") Date to, @Param("stage") String stage,
+            @Param("actions") Collection<String> actions);
+
     /** the ssids seen in a stage (for the drop-down lists) */
     List<Integer> selectSsids(@Param("table") String table, @Param("cluster") String cluster, @Param("from") Date from,
             @Param("stages") Collection<String> stages);

@@ -136,6 +136,13 @@
         GROUP BY <include refid="bucketExpr"/>, stage, ssid
     </select>
 
+    <select id="selectSsidTotals" resultType="com.liugh.entity.gwmetrics.GwRows$SsidPoint">
+        SELECT stage, ssid, action, SUM(cnt) AS cnt FROM ${table}
+        WHERE cluster = #{cluster} AND bucket_time &gt;= #{from} AND bucket_time &lt; #{to} AND stage = #{stage}
+          AND action IN <foreach collection="actions" item="ac" open="(" separator="," close=")">#{ac}</foreach>
+        GROUP BY stage, ssid, action
+    </select>
+
     <select id="selectSsids" resultType="java.lang.Integer">
         SELECT DISTINCT ssid FROM ${table}
         WHERE cluster = #{cluster} AND bucket_time &gt;= #{from}

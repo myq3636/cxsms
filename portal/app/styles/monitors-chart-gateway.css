@@ -106,3 +106,12 @@
 .gw-links a { color: #2563eb; margin-left: 14px; }
 .gw-loading .gw-chart { opacity: .5; }
 .gw-more { color: #2563eb; font-size: 12px; margin-left: 10px; white-space: nowrap; }
+
+/* the DR result table of 客户/通道监控 (docs/DR结果监控设计.md) */
+.gw-dr-wrap { background: #fff; border: 1px solid #e5e7eb; border-radius: 6px; padding: 6px 8px; overflow: auto; max-height: 460px; }
+.gw-dr-table { width: 100%; border-collapse: collapse; font-size: 12px; }
+.gw-dr-table th, .gw-dr-table td { padding: 5px 8px; border-bottom: 1px solid #f1f5f9; text-align: right; white-space: nowrap; }
+.gw-dr-table th:first-child, .gw-dr-table td:first-child { text-align: left; }
+.gw-dr-table th { position: sticky; top: 0; background: #f8fafc; cursor: pointer; user-select: none; }
+.gw-dr-table tr.gw-dr-row:hover { background: #eff6ff; cursor: pointer; }
+.gw-dr-table td.gw-bad { color: #dc2626; font-weight: 600; }
