@@ -235,6 +235,7 @@ public class GwPreviewServer {
                             q.get("unit"));
                     break;
                 case "chart/gwSsid/ssids": r = svc.ssids(q.get("view")); break;
+                case "chart/gwSsid/drTable": r = svc.drTable(q.get("view"), q.get("period")); break;
                 default: send(ex, 404, "text/plain", ("no " + api).getBytes(StandardCharsets.UTF_8)); return;
             }
         } catch (IllegalArgumentException e) {
