@@ -1,6 +1,6 @@
 # CDR 回放工具
 
-设计见 `docs/CDR回放对比测试设计.md`；各阶段的说明和测试结果：`docs/CDR回放第一阶段说明.md`、`docs/CDR回放第二阶段说明.md`、`docs/CDR回放第三阶段说明.md`；回放环境的搭建和运行：`docs/CDR回放第四阶段回放环境部署.md`。
+设计见 `docs/CDR回放对比测试设计.md`；各阶段的说明和测试结果：`docs/CDR回放第一阶段说明.md`、`docs/CDR回放第二阶段说明.md`、`docs/CDR回放第三阶段说明.md`；回放环境的搭建和运行：`docs/CDR回放第四阶段回放环境部署.md`；对比和报告：`docs/CDR回放第五阶段说明.md`。
 
 ## 编译
 
@@ -10,6 +10,7 @@ java -cp cdr-replay.jar replay.CdrProfile --selftest
 java -cp cdr-replay.jar replay.CdrExtract --selftest
 java -cp cdr-replay.jar replay.ConfigSnapshot --selftest
 java -cp cdr-replay.jar replay.ReplayRun --selftest
+java -cp cdr-replay.jar replay.Compare --selftest
 ```
 
 对着真的网关的测试：回归的 `ReplayChainIT`（`regression/run.sh ReplayChainIT`）。
@@ -24,6 +25,7 @@ java -cp cdr-replay.jar replay.ReplayRun --selftest
 | `Masker` | 2 | 脱敏：号码保留前几位，内容按位置换成同类字符 |
 | `ConfigSnapshot` | 2 | 线上配置改成回放环境用的，检查不会连到外面 |
 | `ReplayRun` | 3 | 客户模拟器、通道模拟器：按回放数据发消息、按线上的结果回应，记录每条消息的经过 |
+| `Compare` | 5 | 两次回放逐条对比（基线、候选、噪声、规则），写报告和明细 |
 | `Smpp` | 3 | SMPP 的 PDU、submit_sm / deliver_sm、回执、GSM 7-bit、状态的对应 |
 | `Json` | — | 小的 JSON 读写 |
 
@@ -69,3 +71,11 @@ java -cp cdr-replay.jar replay.ReplayRun --data replay.jsonl.gz --accounts snap/
 ```
 
 `--vendor-port` 要和配置快照的 `--smpp-port` 一样；输出 `run/run.jsonl`（每条消息的经过）、`run/run-summary.md`。
+
+## 第 5 阶段：对比和报告
+
+```bash
+java -Xmx4g -cp cdr-replay.jar replay.Compare --base runs/A1 --cand runs/B1 --noise runs/A2 [--rules expected.txt] --out cmp-A1-B1
+```
+
+输出 `report.md`（概况、噪声、未预期的差异、分布、新出现的错误日志、DR 时间、规则）和 `diffs.csv`（每处差异一行）。

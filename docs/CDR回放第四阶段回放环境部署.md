@@ -352,7 +352,13 @@ echo "done: $OUT"; cat $OUT/run/run-summary.md | head -30
 | A2 | `replay-once.sh A2 old` | **旧对旧**：A1 和 A2 应该几乎一样。第 5 阶段先比 A1、A2，不一样的地方是回放本身不稳定（随机分流、时间、同号同内容的对应），先弄清楚，作为“噪声”，不算新版本的问题 |
 | B1 | `replay-once.sh B1 new` | **新对旧**：比 A1 和 B1，扣掉 A1/A2 的噪声，剩下的就是新版本带来的差异 |
 
-三次都用**同一份**数据、快照、速度；中间不要改 `conf/`、GmmsConfig。第 5 阶段的对比器读 `runs/{A1,A2,B1}/run/run.jsonl` 和 `runs/*/cdr/`。
+三次都用**同一份**数据、快照、速度；中间不要改 `conf/`、GmmsConfig。然后用第 5 阶段的对比器（《CDR回放第五阶段说明》）：
+
+```bash
+cd $R/runs
+java -Xmx4g -cp $R/replay/cdr-replay.jar replay.Compare --base A1 --cand A2 --out cmp-A1-A2                       # 旧对旧：噪声
+java -Xmx4g -cp $R/replay/cdr-replay.jar replay.Compare --base A1 --cand B1 --noise A2 [--rules expected.txt] --out cmp-A1-B1
+```
 
 ### 9.2 看 `run-summary.md`
 

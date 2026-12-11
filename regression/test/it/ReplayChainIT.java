@@ -70,7 +70,6 @@ public class ReplayChainIT extends ItSupport {
 		check(rc == 0, "RC-00 tools/cdr-replay compiles");
 
 		List<Process> nodes = new ArrayList<>();
-		Process replay = null;
 		try {
 			boot();
 			jedis.set("thcon", "1");
@@ -79,15 +78,9 @@ public class ReplayChainIT extends ItSupport {
 			}
 			nodes.addAll(PathChainIT.nodes);
 			Path out = w.resolve("run");
-			ProcessBuilder b = new ProcessBuilder(System.getProperty("java.home") + "/bin/java", "-cp", cls.toString(), "replay.ReplayRun",
-					"--data", w.resolve("replay.jsonl").toString(), "--accounts", w.resolve("accounts.json").toString(),
+			check(tool(cls, w, "replay.ReplayRun", "--data", w.resolve("replay.jsonl").toString(), "--accounts", w.resolve("accounts.json").toString(),
 					"--server", "127.0.0.1:" + SPORT, "--vendor-port", String.valueOf(VPORT), "--password", "replay",
-					"--wait-bind", "30", "--idle", "15", "--max-wait", "90", "--out", out.toString());
-			b.redirectErrorStream(true);
-			b.redirectOutput(w.resolve("replay.out").toFile());
-			replay = b.start();
-			check(replay.waitFor(180, java.util.concurrent.TimeUnit.SECONDS) && replay.exitValue() == 0, "RC-01 the replay ran to the end");
-			System.out.println("INFO replay: " + new String(Files.readAllBytes(w.resolve("replay.out")), StandardCharsets.UTF_8).trim());
+					"--wait-bind", "30", "--idle", "15", "--max-wait", "90", "--out", out.toString()), "RC-01 the replay ran to the end");
 
 			// the tool's JSON reader, from the classes compiled above (the tests are built without tools/)
 			java.lang.reflect.Method parse = new java.net.URLClassLoader(new java.net.URL[] { cls.toUri().toURL() })
@@ -127,16 +120,58 @@ public class ReplayChainIT extends ItSupport {
 			check(os.size() == 2 && os.get(0).split(",")[7].equals("81") != os.get(1).split(",")[7].equals("81")
 					&& (os.get(0).split(",")[7].equals("82") || os.get(1).split(",")[7].equals("82")),
 					"RC-09 the Core's CDRs of r1: OUT_SUBMIT to 81 and to 82, as the replay data says: " + os.size());
+
+			// ---- stage 5: the comparator on the real CDRs (docs/CDR回放第五阶段说明.md) ----
+			// run2: the same data again (the base version twice); run3: r2's channel refuses this time (2500), the gateway reroutes
+			check(tool(cls, w, "replay.ReplayRun", "--data", w.resolve("replay.jsonl").toString(), "--accounts", w.resolve("accounts.json").toString(),
+					"--server", "127.0.0.1:" + SPORT, "--vendor-port", String.valueOf(VPORT), "--password", "replay",
+					"--wait-bind", "30", "--idle", "15", "--max-wait", "90", "--out", w.resolve("run2").toString()), "RC-10 the second replay (the same data)");
+			Files.write(w.resolve("replay3.jsonl"), data.replace(
+					"\"attempts\":[{\"ssid\":81,\"status\":0,\"seq\":1,\"vendorDr\":{\"status\":10400,\"afterMs\":300}}]",
+					"\"attempts\":[{\"ssid\":81,\"status\":2500,\"seq\":1},{\"ssid\":82,\"status\":0,\"seq\":1,\"vendorDr\":{\"status\":10400,\"afterMs\":300}}]")
+					.getBytes(StandardCharsets.UTF_8));
+			check(tool(cls, w, "replay.ReplayRun", "--data", w.resolve("replay3.jsonl").toString(), "--accounts", w.resolve("accounts.json").toString(),
+					"--server", "127.0.0.1:" + SPORT, "--vendor-port", String.valueOf(VPORT), "--password", "replay",
+					"--wait-bind", "30", "--idle", "15", "--max-wait", "90", "--out", w.resolve("run3").toString()), "RC-11 the third replay (r2 refused by RVA)");
+			Thread.sleep(3000); // CDR files are written asynchronously
+			String cdrDir = PathChainIT.h(C) + "cdr";
+			check(tool(cls, w, "replay.Compare", "--base", out.toString(), "--cand", w.resolve("run2").toString(), "--base-cdr", cdrDir, "--cand-cdr", cdrDir,
+					"--out", w.resolve("cmp12").toString()), "RC-12 compare run with run2");
+			String r12 = new String(Files.readAllBytes(w.resolve("cmp12/report.md")), StandardCharsets.UTF_8);
+			check(r12.contains("**完全相同 4 条（100.00%）**") && r12.contains("**没有未预期的差异。**"), "RC-13 the same version twice: all 4 the same, from the real CDRs");
+			check(tool(cls, w, "replay.Compare", "--base", out.toString(), "--cand", w.resolve("run3").toString(), "--noise", w.resolve("run2").toString(),
+					"--base-cdr", cdrDir, "--cand-cdr", cdrDir, "--noise-cdr", cdrDir, "--out", w.resolve("cmp13").toString()), "RC-14 compare run with run3, run2 as the noise");
+			List<String> csvLines = Files.readAllLines(w.resolve("cmp13/diffs.csv"), StandardCharsets.UTF_8);
+			for (String l : csvLines) System.out.println("INFO diff " + l);
+			boolean route = false, others = false;
+			for (String l : csvLines.subList(1, csvLines.size())) {
+				if (l.startsWith("未预期,高,route,r2,")) route = l.contains("81:0") && l.contains("81:2500 > 82:0");
+				if (!l.contains(",r2,")) others = true;
+			}
+			check(route && !others, "RC-15 run3: r2's route 81:0 -> 81:2500 > 82:0 unexpected, the other messages the same");
 		} catch (Throwable x) {
 			x.printStackTrace(System.out);
 			failures++;
 		}
-		if (replay != null) replay.destroyForcibly();
 		for (Process p : nodes) p.destroyForcibly();
 		try (java.util.stream.Stream<Path> st = Files.walk(w)) {
 			st.sorted(Comparator.reverseOrder()).forEach(p -> p.toFile().delete());
 		}
 		exit();
+	}
+
+	/** a class of the replay tool in its own process, its output in w/tool.out */
+	static boolean tool(Path cls, Path w, String main, String... args) throws Exception {
+		List<String> cmd = new ArrayList<>(Arrays.asList(System.getProperty("java.home") + "/bin/java", "-cp", cls.toString(), main));
+		cmd.addAll(Arrays.asList(args));
+		ProcessBuilder b = new ProcessBuilder(cmd);
+		b.redirectErrorStream(true);
+		b.redirectOutput(w.resolve("tool.out").toFile());
+		Process p = b.start();
+		boolean ok = p.waitFor(180, java.util.concurrent.TimeUnit.SECONDS) && p.exitValue() == 0;
+		if (!ok) p.destroyForcibly();
+		System.out.println("INFO " + main + ": " + new String(Files.readAllBytes(w.resolve("tool.out")), StandardCharsets.UTF_8).trim());
+		return ok;
 	}
 
 	@SuppressWarnings("unchecked")
