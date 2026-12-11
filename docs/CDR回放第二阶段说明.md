@@ -101,7 +101,7 @@ java -cp cdr-replay.jar replay.ConfigSnapshot --conf /usr/local/a2p/conf --gmms 
 | --- | --- |
 | 复制 | `conf/` 下 gateway 读的文件（`.cfg`、`.xml`、`.properties`、`.conf`、`.dat` 等，`*_routingInfo.cfg`）。备份不复制：`cm.cfg.20190108`、`GmmsConfig.properties.bak`、`.swp`、名字里有 back/bak/old/tmp 的目录（`backconf/`）等，报告里列出 |
 | 回放环境自己的文件 | `a2p_modules.conf`（哪台机器跑哪些模块）、`ModuleManagement.xml`、`log4j2.xml`、`gmmsconfig/`（按机器的 GmmsConfig）、`ssl/`：从 `--env-conf` 取，不用线上的；没给就不放 |
-| cm.cfg | 通道的 `OutgoingConnection` 里 `URL=`、`Port=` 改成模拟器；HTTP 通道的 `ChlURL` 改成 `http://模拟器/{块名}{原路径}`（模拟器按块名认出通道）、`ChlPort`；所有 `password=`、`Authkey` 等密码类改成回放密码；system_id（`UserName`）不变 |
+| cm.cfg | 通道的 `OutgoingConnection` 里 `URL=`、`Port=` 改成模拟器；客户的 `IncomingConnection` 里 `URL=`（允许的来源地址）改成模拟器的地址（2026-12-11 第 4 阶段补上，自检 CS-13）；HTTP 通道的 `ChlURL` 改成 `http://模拟器/{块名}{原路径}`（模拟器按块名认出通道）、`ChlPort`；所有 `password=`、`Authkey` 等密码类改成回放密码；system_id（`UserName`）不变 |
 | XML 模板 | 里面的 http 地址改成模拟器（`DOCTYPE`、`xmlns` 不动） |
 | GmmsConfig | `Gmms/GmmsConfig.properties` 和 `conf/` 里其他 GmmsConfig 的副本：按 `--target` 设置（回放环境的 Redis、MySQL、本机地址）；`--target` 没有的密码类清空；`mnpqueryurl` 指到模拟器；`MailHost` 指到本机 |
 | **地址检查** | 快照里所有文本文件（跳过注释），找 IPv4、URL 的主机、连接串的 `URL=`/`IP=`/`Host=`；不是模拟器、本机、`--target` 里的地址、`--allow` 的，**都列出来，退出码 1** |

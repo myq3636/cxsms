@@ -201,8 +201,9 @@ public class ConfigSnapshot {
 			if (key.equals("OutgoingConnection") || key.equals("IncomingConnection")) {
 				String v = val;
 				boolean out = key.startsWith("Out");
+				// a channel: to the channel simulator; a customer: URL= is where it may connect from, the customer simulator
+				v = CONN_URL.matcher(v).replaceAll("$1" + Matcher.quoteReplacement(simHost));
 				if (out) {
-					v = CONN_URL.matcher(v).replaceAll("$1" + Matcher.quoteReplacement(simHost));
 					v = CONN_PORT.matcher(v).replaceAll("$1" + smppPort);
 					vend++;
 				} else cust++;
@@ -232,7 +233,7 @@ public class ConfigSnapshot {
 		// the ssid may come after the connection line in a block
 		fillSsids(ls);
 		write(cm, ls);
-		changes.add("cm.cfg：" + vend + " 个通道连接的地址、端口改成模拟器（" + simHost + ":" + smppPort + "）；" + cust + " 个客户连接；"
+		changes.add("cm.cfg：" + vend + " 个通道连接的地址、端口改成模拟器（" + simHost + ":" + smppPort + "）；" + cust + " 个客户连接（允许的来源地址 URL= 也改成模拟器）；"
 				+ chl + " 个 HTTP 通道的 ChlURL 改成 http://" + simHost + ":" + httpPort + "/{块名}{原路径}；" + secrets + " 个密码、Authkey 等改成回放密码");
 	}
 
@@ -402,7 +403,7 @@ public class ConfigSnapshot {
 		Files.createDirectories(conf.resolve("routing"));
 		Files.createDirectories(conf.resolve("backconf"));
 		Files.write(conf.resolve("cm.cfg"), ("[V1]\nRole:Vendor\nOutgoingConnection:(ConnName=V1_1,BindMode=TR,password=realpw,Port=2775,URL=203.0.113.9,UserName=v1sys,SessionNumber=2)\nCCBSSID:2001\n"
-				+ "[C1]\nCCBSSID:1001\nIncomingConnection:(ConnName=C1_1,password=custpw,UserName=c1,SessionNumber=4)\nAuthkey:secretkey\n"
+				+ "[C1]\nCCBSSID:1001\nIncomingConnection:(ConnName=C1_1,password=custpw,UserName=c1,URL=198.51.100.20,SessionNumber=4)\nAuthkey:secretkey\n"
 				+ "[H1]\nCCBSSID:2002\nChlURL:https://api.vendor.example.com/sms/send?x=1\nChlPort:443\n#old:URL=198.51.100.1\n").getBytes(BYTES));
 		Files.write(conf.resolve("cm.cfg.20190108"), "URL=198.51.100.7".getBytes(BYTES));
 		Files.write(conf.resolve("Vendor.xml"), "<!DOCTYPE x SYSTEM \"http://java.sun.com/dtd/x.dtd\">\n<url>https://push.vendor.example.net:8443/api</url>\n".getBytes(BYTES));
@@ -432,6 +433,7 @@ public class ConfigSnapshot {
 		String rep = new String(Files.readAllBytes(out.resolve("snapshot-report.md")), StandardCharsets.UTF_8);
 		String acc = new String(Files.readAllBytes(out.resolve("replay-accounts.json")), StandardCharsets.UTF_8);
 		fail += check(cm.contains("URL=127.0.0.1") && cm.contains("Port=27001") && !cm.contains("203.0.113.9") && cm.contains("UserName=v1sys"), "CS-01 channel connection to the simulator, system_id kept");
+		fail += check(!cm.contains("198.51.100.20") && cm.contains("UserName=c1,URL=127.0.0.1"), "CS-13 a customer's allowed source (URL=) becomes the customer simulator's host");
 		fail += check(!cm.contains("realpw") && !cm.contains("custpw") && !cm.contains("secretkey") && cm.contains("password=replay") && cm.contains("Authkey:replay"), "CS-02 passwords and Authkey replaced");
 		fail += check(cm.contains("ChlURL:http://127.0.0.1:27080/H1/sms/send?x=1") && cm.contains("ChlPort:27080"), "CS-03 HTTP channel to the simulator, block name and path");
 		fail += check(x.contains("http://java.sun.com/dtd/x.dtd") && x.contains("<url>http://127.0.0.1:27080/api</url>"), "CS-04 XML: endpoint to the simulator, DOCTYPE kept");

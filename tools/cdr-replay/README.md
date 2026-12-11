@@ -1,6 +1,6 @@
 # CDR 回放工具
 
-设计见 `docs/CDR回放对比测试设计.md`；各阶段的说明和测试结果：`docs/CDR回放第一阶段说明.md`、`docs/CDR回放第二阶段说明.md`、`docs/CDR回放第三阶段说明.md`。
+设计见 `docs/CDR回放对比测试设计.md`；各阶段的说明和测试结果：`docs/CDR回放第一阶段说明.md`、`docs/CDR回放第二阶段说明.md`、`docs/CDR回放第三阶段说明.md`；回放环境的搭建和运行：`docs/CDR回放第四阶段回放环境部署.md`。
 
 ## 编译
 
